@@ -54,8 +54,23 @@ def evaluate_fetch(store: Store, source: str, search_name: str,
 
 def sync_searches(store: Store, source: str, search_names: list[str]) -> None:
     for p in store.problems(source):
-        if p["kind"] == "fetch" and p["subject"] not in search_names:
-            _close(store, source, "fetch", p["subject"])
+        if p["subject"] in search_names:
+            continue
+        # housekeeping mit Suchnamen = Bestandsabgleich; Subject "" (Nachtlauf) bleibt
+        if p["kind"] == "fetch" or (p["kind"] == "housekeeping" and p["subject"]):
+            _close(store, source, p["kind"], p["subject"])
+
+
+def set_inventory_problem(store: Store, source: str, search_name: str,
+                          notice: str | None, now: datetime) -> None:
+    """Bestandsabgleich einer Suche: Text = gestört, "" = in Ordnung, None = unverändert."""
+    if notice is None:
+        return
+    if notice:
+        _open(store, source, "housekeeping", search_name,
+              f"Bestandsabgleich: {notice}", now)
+    else:
+        _close(store, source, "housekeeping", search_name)
 
 
 def set_config_problem(store: Store, source: str, error: str | None,

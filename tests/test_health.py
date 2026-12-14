@@ -180,3 +180,28 @@ def test_report_with_runs_and_problems(store):
     assert s["last_ok_at"] == at("10:00").isoformat()
     assert s["last_raw_count"] == 0
     assert s["last_error"] == "Zeitüberschreitung"
+
+
+def test_inventory_notice_opens_housekeeping_problem_for_the_search(store):
+    health.set_inventory_problem(store, SRC, "A", "Voller Lauf 3-mal gescheitert", at("10:00"))
+    [p] = store.problems(SRC)
+    assert (p["kind"], p["subject"]) == ("housekeeping", "A")
+    assert p["detail"].startswith("Bestandsabgleich: ")
+    health.set_inventory_problem(store, SRC, "A", "anderer Text", at("11:00"))
+    assert kinds(store) == [("housekeeping", "A")]
+
+
+def test_empty_notice_closes_it_and_none_leaves_it(store):
+    health.set_inventory_problem(store, SRC, "A", "kaputt", at("10:00"))
+    health.set_inventory_problem(store, SRC, "A", None, at("10:30"))
+    assert kinds(store) == [("housekeeping", "A")]
+    health.set_inventory_problem(store, SRC, "A", "", at("11:00"))
+    assert store.problems(SRC) == []
+
+
+def test_sync_searches_closes_inventory_problem_of_removed_search_only(store):
+    store.open_problem(SRC, "housekeeping", "s1", "x", at("10:00"))
+    store.open_problem(SRC, "housekeeping", "", "Nachtlauf", at("10:00"))
+    store.open_problem(SRC, "fetch", "s1", "y", at("10:00"))
+    health.sync_searches(store, SRC, ["s2"])
+    assert kinds(store) == [("housekeeping", "")]

@@ -213,3 +213,52 @@ def test_full_run_logs_progress_every_ten_pages(env, caplog):
         assert ibw.fetch(S).outcome == "ok"
     msgs = [m for m in caplog.messages if "voller Lauf: Seite" in m]
     assert msgs == ["[inberlinwohnen] [L] voller Lauf: Seite 10/15"]
+
+
+# --- Hinweis "Bestandsabgleich" bei wiederholt gescheiterten vollen Läufen ----
+
+def test_successful_full_run_reports_inventory_fine(env):
+    env["portal"](stock(35))
+    assert ibw.fetch(S).notice == ""
+
+def test_normal_run_without_failures_has_no_notice(env):
+    env["portal"](stock(35)); ibw.fetch(S)
+    assert ibw.fetch(S).notice is None
+
+def test_notice_from_the_third_failed_full_run_on(env):
+    p = env["portal"](stock(35))
+    assert ibw.FULL_FAILURES_BEFORE_NOTICE == 3
+    p.fail[4] = FakeResponse(status=500)
+    for _ in range(2):
+        assert ibw.fetch(S).notice is None
+        env["now"] += timedelta(minutes=5)
+        assert ibw.fetch(S).notice is None
+        env["now"] += timedelta(seconds=ibw.FULL_RETRY_SECONDS)
+    assert ibw.fetch(S).notice is None                    # dritter Fehlschlag selbst
+    env["now"] += timedelta(minutes=5)
+    r = ibw.fetch(S)
+    assert r.outcome == "ok" and "3-mal" in r.notice and "HTTP 500 auf Seite 4" in r.notice
+
+def test_successful_full_run_clears_the_notice(env):
+    p = env["portal"](stock(35))
+    p.fail[4] = FakeResponse(status=500)
+    for _ in range(3):
+        ibw.fetch(S); env["now"] += timedelta(seconds=ibw.FULL_RETRY_SECONDS)
+    p.fail.clear()
+    assert ibw.fetch(S).notice == ""
+    assert ibw.fetch(S).notice is None
+
+def test_exception_in_full_run_counts_as_failure(env, monkeypatch):
+    p = env["portal"](stock(35))
+    def boom_on_page_4(url, params=None, **kw):
+        if params["page"] == 4:
+            raise OSError("kein Netz")
+        return p.get(url, params=params, **kw)
+    monkeypatch.setattr(ibw.requests, "get", boom_on_page_4)
+    for _ in range(3):
+        assert ibw.fetch(S).outcome == "error"
+        env["now"] += timedelta(seconds=ibw.FULL_RETRY_SECONDS)
+    # normaler Lauf (nur Seiten 1-2) klappt, der volle Versuch ist erst später wieder fällig
+    env["now"] -= timedelta(seconds=ibw.FULL_RETRY_SECONDS - 60)
+    r = ibw.fetch(S)
+    assert r.outcome == "ok" and "OSError" in r.notice

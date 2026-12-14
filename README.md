@@ -167,6 +167,7 @@ Hinweise:
 
 - Erwartet wird **eine** Suche. Das Portal liefert den gesamten Bestand (mehrere hundert Wohnungen, rund 55 Seiten) unabhängig von der Suche; mehrere Suchen laden die Seiten je Suche erneut.
 - Normale Läufe holen nur die ersten beiden Seiten (die neuesten Wohnungen). Ein **voller Lauf** über alle Seiten findet einmal pro Kalendertag statt, nach jedem Neustart des Sammlers und nach einer Änderung der Suche; jeder erfolgreiche Lauf, normal oder voll, meldet die Anwesenheit über die Id-Liste des Portals (`present_ids`); der volle Lauf erneuert nur, welche Wohnungen zu den Filtern passen. Fehlt eine Wohnung in der Id-Liste, kann sie daher schon nach zwei aufeinanderfolgenden normalen Durchgängen als verschwunden gelten, ohne den täglichen vollen Lauf abzuwarten. Scheitert ein voller Lauf, kommt der nächste Versuch frühestens nach einer Stunde. Auch ein Lauf, bei dem sich der Bestand während des vollen Laufs ändert, gilt als unsicher und wird so wiederholt. Ein voller Lauf bricht nach 10 Minuten als zu langsam ab (`FULL_RUN_BUDGET_SECONDS`) und wird wie ein gescheiterter Lauf behandelt. Der Zustand dazu liegt im Arbeitsspeicher.
+- Scheitern die vollen Läufe einer Suche dreimal in Folge, meldet der nächste normale Lauf eine Störung `housekeeping` mit dem Suchnamen als `subject` und dem Detail „Bestandsabgleich: …“: Der Abgleich auf Verschwundenes stützt sich dann nur auf veraltete Treffer. Ein geglückter voller Lauf beendet die Störung; wird die Suche umbenannt oder gelöscht, endet sie ebenfalls.
 - Die IDs lauten `inberlinwohnen-<id>`.
 
 ### Verschwundene Inserate und nächtliche Prüfung
@@ -185,10 +186,10 @@ curl -s http://<server-ip>:5000/api/health
 Je Quelle (`kleinanzeigen`, `gewobag`, `howoge`, `inberlinwohnen`) liefert die Antwort:
 
 - `healthy` – `true`, solange keine Störung offen ist.
-- `problems` – offene Störungen mit `kind` (`fetch`: eine Suche liefert seit über 30 Minuten aktiver Zeit und mindestens 3 Versuchen keinen gültigen Abruf; `config`: die Config-Datei ist ungültig; `housekeeping`: die nächtliche Prüfung war unklar), `subject` (Suchname bei `fetch`), `since` und `detail` (Klartext).
+- `problems` – offene Störungen mit `kind` (`fetch`: eine Suche liefert seit über 30 Minuten aktiver Zeit und mindestens 3 Versuchen keinen gültigen Abruf; `config`: die Config-Datei ist ungültig; `housekeeping`: die nächtliche Prüfung war unklar, bei inberlinwohnen mit Suchname als `subject` und Detail „Bestandsabgleich: …“, wenn die vollen Läufe wiederholt scheitern), `subject` (Suchname bei `fetch`), `since` und `detail` (Klartext).
 - `searches` – je Suche `last_run_at`, `last_outcome` (`ok`, `suspect` = HTTP 200 ohne erkennbare Trefferseite, `error`), `last_ok_at`, `last_raw_count` (Rohtreffer vor den eigenen Filtern) und `last_error`.
 
-Eine Störung endet nur durch ihr eigenes Erfolgsereignis (nächster `ok`-Abruf der Suche, wieder gültige Config, nächster verlässlicher Nachtlauf). Das Entstehen und Ende einer Störung steht auch im Log.
+Eine Störung endet nur durch ihr eigenes Erfolgsereignis (nächster `ok`-Abruf der Suche, wieder gültige Config, nächster verlässlicher Nachtlauf, geglückter voller Lauf bei inberlinwohnen). Das Entstehen und Ende einer Störung steht auch im Log.
 
 ## Wächter
 

@@ -322,3 +322,38 @@ def test_failing_heartbeat_fn_does_not_stop_the_tick(store):
     runner.heartbeat_fn = boom
     runner.tick()
     assert src.calls == ["s1"]
+
+
+def _with_notice(notice, ok_result=True):
+    res = ok("howoge-1")
+    if not ok_result:
+        res = FetchResult([], 0, 500, False, "HTTP 500")
+    res.notice = notice
+    return res
+
+
+def test_notice_on_ok_result_opens_problem_and_empty_notice_closes_it(store):
+    clock = FakeClock(DAY)
+    src = fake_source(mode="complete", results=[_with_notice("x"), _with_notice("")])
+    runner = make(store, clock, [src], {"howoge": cfg(check_interval_seconds=60)})
+    runner.tick()
+    [p] = store.problems("howoge")
+    assert (p["kind"], p["subject"]) == ("housekeeping", "s1")
+    clock.now += timedelta(hours=1)
+    runner.tick()
+    assert store.problems("howoge") == []
+
+
+def test_notice_is_ignored_on_failed_result_and_none_changes_nothing(store):
+    clock = FakeClock(DAY)
+    src = fake_source(mode="complete", results=[
+        _with_notice("x", ok_result=False), _with_notice("alt"), _with_notice(None)])
+    runner = make(store, clock, [src], {"howoge": cfg(check_interval_seconds=60)})
+    runner.tick()
+    assert [p for p in store.problems("howoge") if p["kind"] == "housekeeping"] == []
+    clock.now += timedelta(hours=1)
+    runner.tick()
+    assert [p["subject"] for p in store.problems("howoge") if p["kind"] == "housekeeping"] == ["s1"]
+    clock.now += timedelta(hours=1)
+    runner.tick()
+    assert [p["subject"] for p in store.problems("howoge") if p["kind"] == "housekeeping"] == ["s1"]

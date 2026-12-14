@@ -56,6 +56,8 @@ A module in `app/collector/sources/` exposing:
 
 `FetchResult.present_ids` (optional): ids the source knows to be present even though it did not deliver them as listings this run; when set, `presence.apply_complete_cycle` uses it instead of the listings' ids.
 
+`FetchResult.notice` (optional, default `None`): inventory-comparison hint of a source. `None` = nothing to report, non-empty text = the comparison is disturbed, `""` = explicitly fine. The runner passes it to `health.set_inventory_problem()` only for `ok` results; failed results and `None` never open or close anything.
+
 Then register it in `sources/__init__.py` and add its config filename/default to `config.py`. Runner, store and dashboard need no changes.
 
 ### inberlinwohnen.de (`sources/inberlinwohnen.py`)
@@ -65,6 +67,8 @@ Aggregator of the state-owned landlords (degewo, Gewobag, HOWOGE, WBM, ...), add
 Fetch pattern: a normal cycle fetches pages 1-2 only (newest flats). A **full run** (all pages, ~55, 1-2 s pause between requests) happens once per calendar day, after process start and after the search changed. After a failed or "suspect" full run the next full attempt comes after `FULL_RETRY_SECONDS` = 3600 s at the earliest. If the stock changes during the full run (a flat removed or added), page counts no longer match page 1's total and the run is reported `suspect` (nothing stored): safe, but shows as one failed run. A full run is bounded by `FULL_RUN_BUDGET_SECONDS` = 600 s (measured with `_monotonic`, checked before each further page); beyond it the run fails with "voller Lauf zu langsam" via the normal failed-full-run path (normal runs are not bounded). During a full run an INFO progress line `voller Lauf: Seite n/total` is logged every 10 pages. Requests use `timeout=(10, 30)` (connect, read); that limits each socket operation, not the whole request, hence the budget. A `deeplink` must start with http:// or https://, else the flat counts as unreadable. This state lives in memory in the module (`_state`), so a restart means a full run; it is not in the database.
 
 `present_ids`: a normal cycle sees only two pages, but must not make older flats look gone, so it returns the filter-matching flats known from the last full run (plus newly matching ones) intersected with page 1's current `itemIds` list; before any full run it returns all listed ids. After a full run, flats listed in `itemIds` but never seen on any fetched page (page shifted while paging) count as matching until the next full run. A flat that no longer appears in `itemIds` drops out of `present_ids` at once.
+
+`notice`: per search the in-memory state counts consecutive failed full runs (`full_failures`, last error in `full_error`; reset by a successful full run). From `FULL_FAILURES_BEFORE_NOTICE` = 3 on, every ok normal run returns a notice ("Voller Lauf n-mal in Folge gescheitert, zuletzt: ..."); a successful full run returns `""` (clears it); the failed runs themselves carry none.
 
 ### Grouping via `match_key`
 
@@ -82,7 +86,7 @@ Nothing is marked gone in a run that is not `ok`; when in doubt, keep data. Gone
 
 - `fetch` problem (per search): opens when the last `ok` run of that search is more than **30 active minutes** ago (Nachtruhe does not count; `FETCH_MAX_ACTIVE_MINUTES`) *and* at least **3** runs were attempted since (`FETCH_MIN_ATTEMPTS`); a single 500 therefore triggers nothing. Closes on the next `ok` run of that search or when the search disappears from the config.
 - `config` problem: opens when a config file is invalid (JSON, `searches` list, every search has a unique `name`, `check_interval_seconds` >= 60, `quiet_hours`, `housekeeping_hour`); the collector keeps working with the last valid version. Closes when the file reads valid again.
-- `housekeeping` problem: see control probe above.
+- `housekeeping` problem: see control probe above. It is also reused as the "Bestandsabgleich" problem (detail `Bestandsabgleich: ...`) with subject = search name, set from `FetchResult.notice` via `health.set_inventory_problem()` (inberlinwohnen: 3+ failed full runs in a row). Reason for reuse: the table allows exactly three kinds, and both mean "the gone-comparison is not reliable right now"; the nightly-check problem has subject `""`, so the two never collide. It closes on an ok result with `notice == ""`, or when `sync_searches` sees the search gone from the config (`sync_searches` closes `fetch` and `housekeeping` problems with a non-empty subject for removed searches, never the one with subject `""`).
 - Each problem closes only through its own success event — an `ok` fetch does not clear a config or housekeeping problem. `alert(text)` is an attach point that only logs (alert channel deliberately deferred); a problem is re-alerted every 24 h while open.
 - `GET /api/health` also returns a `collector` block (`heartbeat_at`, `age_seconds`, `alive`; `alive` = heartbeat younger than 1800 s) read from `collector.heartbeat`. It returns per source `healthy`, the open `problems` (`kind`, `subject`, `since`, `detail`) and per search `last_run_at`, `last_outcome`, `last_ok_at`, `last_raw_count`, `last_error`.
 

@@ -33,6 +33,7 @@ PREFIX = "inberlinwohnen-"
 PAGES_PER_CYCLE = 2         # normaler Lauf: nur die neuesten Seiten
 MAX_PAGES = 150             # Sicherheitsgrenze für den vollen Lauf
 FULL_RETRY_SECONDS = 3600   # Pause nach einem gescheiterten vollen Lauf
+FULL_FAILURES_BEFORE_NOTICE = 3   # so viele volle Läufe in Folge scheitern, dann Hinweis
 FULL_RUN_BUDGET_SECONDS = 600   # Zeitgrenze für einen vollen Lauf (blockiert die Sammelschleife)
 PROGRESS_EVERY = 10         # Fortschrittszeile im vollen Lauf alle n Seiten
 HEADERS = {
@@ -279,7 +280,9 @@ def _state_for(search: dict) -> dict:
     name = search.get("name")
     for old in [k for k in _state if k != key and json.loads(k).get("name") == name]:
         del _state[old]   # geänderte Suche: alten Zustand verwerfen
-    return _state.setdefault(key, {"full_day": None, "matched": None, "full_failed_at": None})
+    return _state.setdefault(key, {
+        "full_day": None, "matched": None, "full_failed_at": None,
+        "full_failures": 0, "full_error": None})
 
 
 def _full_run_due(st: dict, now: datetime) -> bool:
@@ -346,12 +349,20 @@ def _run(search: dict, st: dict, full: bool, now: datetime) -> FetchResult:
         seen = set().union(*(pg.seen_ids for pg in results))
         unseen = {f"{PREFIX}{i}" for i in first.item_ids} - seen
         st["full_day"], st["full_failed_at"], st["matched"] = now.date(), None, ids | unseen
+        st["full_failures"], st["full_error"] = 0, None
     elif st["matched"] is not None:
         st["matched"] |= ids
     present = _present_ids(st, first)
     note = f" (voller Lauf, {pages} Seiten)" if full else ""
     log.info(f"[{NAME}] [{name}] {len(listings)}/{raw} Inserate nach Filtern{note}")
-    return FetchResult(listings, raw, 200, True, present_ids=present)
+    if full:
+        notice = ""   # voller Lauf geglückt: Abgleich in Ordnung
+    elif st["full_failures"] >= FULL_FAILURES_BEFORE_NOTICE:
+        notice = (f"Voller Lauf {st['full_failures']}-mal in Folge gescheitert, "
+                  f"zuletzt: {st['full_error']}")
+    else:
+        notice = None
+    return FetchResult(listings, raw, 200, True, present_ids=present, notice=notice)
 
 
 def fetch(search: dict) -> FetchResult:
@@ -368,4 +379,6 @@ def fetch(search: dict) -> FetchResult:
                     f"{result.error or 'Seite nicht lesbar'}")
         if full and st is not None:
             st["full_failed_at"] = now
+            st["full_failures"] += 1
+            st["full_error"] = result.error or "Seite nicht lesbar"
     return result

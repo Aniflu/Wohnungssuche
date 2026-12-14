@@ -21,6 +21,9 @@ class FetchResult:
     # Alle IDs, die die Quelle als vorhanden meldet, auch ohne sie geholt zu haben.
     # None = nur die geholten listings zählen.
     present_ids: set[str] | None = None
+    # Hinweis zum Bestandsabgleich: None = nichts zu melden, Text = Abgleich
+    # gestört, "" = ausdrücklich in Ordnung.
+    notice: str | None = None
 
     @property
     def outcome(self) -> str:

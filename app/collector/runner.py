@@ -128,6 +128,7 @@ class Runner:
             new, result.error)
         health.evaluate_fetch(self.store, name, label, finished, s["quiet"])
         if outcome == "ok":
+            health.set_inventory_problem(self.store, name, label, result.notice, finished)
             log.info("[%s] [%s] %d/%d Inserate, %d neu", name, label,
                      len(result.listings), result.raw_count, new)
         else:
