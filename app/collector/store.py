@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from collector.matching import match_key
+
 TEXT_FIELDS = ("title", "price", "location", "description", "url", "image",
                "search_name")
 MISSED_RUNS_UNTIL_GONE = 2
@@ -29,7 +31,8 @@ CREATE TABLE IF NOT EXISTS listings (
     gone_at TEXT,
     seen_at TEXT,
     hidden_at TEXT,
-    missed_runs INTEGER NOT NULL DEFAULT 0
+    missed_runs INTEGER NOT NULL DEFAULT 0,
+    match_key TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_listings_source_status ON listings (source, status);
 CREATE TABLE IF NOT EXISTS runs (
@@ -77,6 +80,19 @@ class Store:
             for statement in SCHEMA.split(";"):
                 if statement.strip():
                     c.execute(statement)
+            # Spalte, Index und Nachtrag erst nach SCHEMA: eine alte Datenbank
+            # hat die Spalte noch nicht. Innerhalb von BEGIN IMMEDIATE wartet
+            # ein zweiter Prozess und sieht die Spalte danach schon.
+            columns = [r["name"] for r in c.execute("PRAGMA table_info(listings)")]
+            if "match_key" not in columns:
+                c.execute("ALTER TABLE listings ADD COLUMN match_key "
+                          "TEXT NOT NULL DEFAULT ''")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_listings_match_key "
+                      "ON listings (match_key)")
+            for row in c.execute("SELECT id, url FROM listings "
+                                 "WHERE match_key = ''").fetchall():
+                c.execute("UPDATE listings SET match_key = ? WHERE id = ?",
+                          (match_key(row["id"], row["url"]), row["id"]))
 
     @contextmanager
     def _tx(self):
@@ -111,19 +127,21 @@ class Store:
                         "UPDATE listings SET title=:title, price=:price, "
                         "location=:location, description=:description, "
                         "url=:url, image=:image, search_name=:search_name, "
-                        "last_seen_at=:now, "
+                        "match_key=:match_key, last_seen_at=:now, "
                         "status='active', gone_at=NULL, missed_runs=0 "
                         "WHERE id=:id",
-                        {**values, "now": stamp, "id": item["id"]})
+                        {**values, "now": stamp, "id": item["id"],
+                         "match_key": match_key(item["id"], values["url"])})
                 else:
                     c.execute(
                         "INSERT INTO listings (id, source, title, price, "
                         "location, description, url, image, search_name, "
-                        "first_seen_at, last_seen_at) VALUES (:id, :source, "
-                        ":title, :price, :location, :description, :url, "
-                        ":image, :search_name, :now, :now)",
+                        "match_key, first_seen_at, last_seen_at) VALUES (:id, "
+                        ":source, :title, :price, :location, :description, "
+                        ":url, :image, :search_name, :match_key, :now, :now)",
                         {**values, "id": item["id"],
-                         "source": item["source"], "now": stamp})
+                         "source": item["source"], "now": stamp,
+                         "match_key": match_key(item["id"], values["url"])})
                     new_count += 1
         return new_count
 
@@ -134,12 +152,13 @@ class Store:
         with self._tx() as c:
             c.execute(
                 "INSERT OR IGNORE INTO listings (id, source, title, price, "
-                "location, description, url, image, search_name, first_seen_at, "
-                "last_seen_at, status, seen_at, missed_runs) VALUES (:id, "
-                ":source, :title, :price, :location, :description, :url, "
-                ":image, :search_name, :first_seen_at, :last_seen_at, "
-                "'active', :seen_at, 0)",
+                "location, description, url, image, search_name, match_key, "
+                "first_seen_at, last_seen_at, status, seen_at, missed_runs) "
+                "VALUES (:id, :source, :title, :price, :location, "
+                ":description, :url, :image, :search_name, :match_key, "
+                ":first_seen_at, :last_seen_at, 'active', :seen_at, 0)",
                 {**values, "id": row["id"], "source": row["source"],
+                 "match_key": match_key(row["id"], values["url"]),
                  "first_seen_at": row["first_seen_at"],
                  "last_seen_at": row["last_seen_at"],
                  "seen_at": row.get("seen_at")})
