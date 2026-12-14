@@ -15,16 +15,20 @@ log = logging.getLogger(__name__)
 
 MAX_AGE_SECONDS = 1800
 CHECK_SECONDS = 30
+EXIT_GRACE_SECONDS = 10
 
 
 class Watchdog:
     def __init__(self, heartbeat_file: Path, max_age_seconds: float = MAX_AGE_SECONDS, *,
-                 monotonic_fn=time.monotonic, now_fn=datetime.now, exit_fn=os._exit):
+                 monotonic_fn=time.monotonic, now_fn=datetime.now, exit_fn=os._exit,
+                 timer_factory=threading.Timer, shutdown_fn=logging.shutdown):
         self.heartbeat_file = Path(heartbeat_file)
         self.max_age_seconds = max_age_seconds
         self._monotonic = monotonic_fn
         self._now = now_fn
         self._exit = exit_fn
+        self._timer_factory = timer_factory
+        self._shutdown = shutdown_fn
         self._last_beat = monotonic_fn()
         self._write_failed = False
 
@@ -47,10 +51,15 @@ class Watchdog:
     def check(self) -> bool:
         if not self.expired():
             return False
+        # Ausstieg unabhängig vom Logging: hält der hängende Hauptthread eine
+        # Handler-Sperre, würde log.error() blockieren. Der Timer beendet dann trotzdem.
+        timer = self._timer_factory(EXIT_GRACE_SECONDS, self._exit, args=(1,))
+        timer.daemon = True
+        timer.start()
         log.error("[ALARM] Sammler ohne Herzschlag seit %d Minuten – "
                   "Prozess wird beendet, der Container startet neu",
                   int(self.age_seconds() // 60))
-        logging.shutdown()
+        self._shutdown()
         self._exit(1)
         return True
 

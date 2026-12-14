@@ -193,7 +193,7 @@ Eine Störung endet nur durch ihr eigenes Erfolgsereignis (nächster `ok`-Abruf 
 
 ## Wächter
 
-Der Sammler schreibt regelmäßig einen Herzschlag (`data/collector.heartbeat`): zu Beginn jedes Takts, nach jeder Suche und bei jeder Pause der nächtlichen Prüfung. Bleibt er länger als 30 Minuten aus, hängt der Sammler. Ein Wächter-Thread schreibt dann die Zeile `[ALARM] Sammler ohne Herzschlag seit N Minuten ...` ins Log und beendet den Prozess, Docker startet den Container neu. `/api/health` enthält dazu den Block `collector` mit `heartbeat_at`, `age_seconds` und `alive`.
+Der Sammler schreibt regelmäßig einen Herzschlag (`data/collector.heartbeat`): zu Beginn jedes Takts, nach jeder Suche und bei jeder Pause der nächtlichen Prüfung. Bleibt er länger als 30 Minuten aus, hängt der Sammler. Ein Wächter-Thread schreibt dann die Zeile `[ALARM] Sammler ohne Herzschlag seit N Minuten ...` ins Log und beendet den Prozess, Docker startet den Container neu. `/api/health` enthält dazu den Block `collector` mit `heartbeat_at`, `age_seconds` und `alive`. Hängt der Sammler bei jedem Start erneut, startet der Container etwa alle 30 Minuten neu; das zeigt nur das Log (`[ALARM]`-Zeilen), nicht `/api/health`.
 
 ## Updates einspielen
 

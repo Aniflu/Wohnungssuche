@@ -7,11 +7,30 @@ from collector.watchdog import Watchdog, read_heartbeat
 NOW = datetime(2026, 12, 14, 12, 0)
 
 
-def make(tmp_path, name="hb"):
+class FakeTimer:
+    instances = []
+
+    def __init__(self, interval, function, args=()):
+        self.interval = interval
+        self.function = function
+        self.args = args
+        self.daemon = False
+        self.started = False
+        FakeTimer.instances.append(self)
+
+    def start(self):
+        self.started = True
+
+
+def make(tmp_path, name="hb", shutdowns=None):
     t = [0.0]
     exits = []
+    FakeTimer.instances = []
     wd = Watchdog(tmp_path / name, monotonic_fn=lambda: t[0],
-                  now_fn=lambda: NOW, exit_fn=exits.append)
+                  now_fn=lambda: NOW, exit_fn=exits.append,
+                  timer_factory=FakeTimer,
+                  shutdown_fn=(shutdowns.append if shutdowns is not None
+                               else (lambda: None)))
     return wd, t, exits
 
 
@@ -40,16 +59,40 @@ def test_beat_resets_the_age(tmp_path):
 
 
 def test_check_exits_with_code_1_and_logs_alarm_when_expired(tmp_path, caplog):
-    wd, t, exits = make(tmp_path)
+    shutdowns = []
+    wd, t, exits = make(tmp_path, shutdowns=shutdowns)
     wd.beat()
     assert wd.check() is False
-    assert exits == []
+    assert exits == [] and FakeTimer.instances == []
     t[0] = 2000
     with caplog.at_level(logging.WARNING):
         assert wd.check() is True
     assert exits == [1]
+    assert len(shutdowns) == 1
+    timer, = FakeTimer.instances
+    assert timer.interval == 10 and timer.daemon is True and timer.started is True
+    assert timer.function == wd._exit and timer.args == (1,)
     assert any("[ALARM]" in r.message and "Herzschlag" in r.message
                and r.levelno >= logging.WARNING for r in caplog.records)
+
+
+def test_exit_timer_is_started_before_anything_is_logged(tmp_path):
+    wd, t, exits = make(tmp_path)
+    wd.beat()
+    t[0] = 2000
+    seen = []
+
+    class Recorder(logging.Handler):
+        def emit(self, record):
+            seen.append([x.started for x in FakeTimer.instances])
+
+    handler = Recorder()
+    watchdog.log.addHandler(handler)
+    try:
+        wd.check()
+    finally:
+        watchdog.log.removeHandler(handler)
+    assert seen == [[True]]
 
 
 def test_beat_never_raises_when_file_is_not_writable(tmp_path, caplog):
