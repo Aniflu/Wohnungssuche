@@ -1,0 +1,124 @@
+from datetime import datetime, timedelta
+import pytest
+from conftest import FakeResponse
+from collector.sources import inberlinwohnen as ibw
+from test_source_inberlinwohnen import item, page
+
+T0 = datetime(2026, 12, 14, 12, 0)
+S = {"name": "L", "zimmer_von": 3}
+
+class Portal:
+    """Gestelltes Portal: Bestand = Liste von Wohnungen, neueste zuerst."""
+    def __init__(self, items, per_page=10):
+        self.items, self.per_page, self.calls, self.fail = items, per_page, [], {}
+    def get(self, url, params=None, **kw):
+        n = params["page"]; self.calls.append(n)
+        assert kw["timeout"] == 30 and url == ibw.URL
+        if n in self.fail:
+            return self.fail[n]
+        chunk = self.items[(n - 1) * self.per_page: n * self.per_page]
+        return FakeResponse(text=page(sorted(i["id"] for i in self.items), chunk, self.per_page))
+
+@pytest.fixture
+def env(monkeypatch):
+    ibw.reset_state()
+    clock = {"now": T0, "slept": []}
+    monkeypatch.setattr(ibw, "_now", lambda: clock["now"])
+    monkeypatch.setattr(ibw, "_sleep", clock["slept"].append)
+    def portal(items, **kw):
+        p = Portal(items, **kw); monkeypatch.setattr(ibw.requests, "get", p.get); return p
+    clock["portal"] = portal
+    return clock
+
+def stock(n, **over):          # n Wohnungen, IDs n..1 (neueste zuerst), alle 3 Zimmer
+    return [item(i, **over) for i in range(n, 0, -1)]
+def P(*ns): return {f"inberlinwohnen-{n}" for n in ns}
+
+
+def test_first_fetch_is_a_full_run_then_two_pages(env):
+    p = env["portal"](stock(35))
+    r = ibw.fetch(S)
+    assert p.calls == [1, 2, 3, 4] and r.outcome == "ok" and r.raw_count == 35 and len(r.listings) == 35
+    assert all(1 <= s <= 2 for s in env["slept"]) and len(env["slept"]) == 3
+    p.calls.clear()
+    r = ibw.fetch(S)
+    assert p.calls == [1, 2] and r.outcome == "ok" and r.raw_count == 20
+
+def test_full_run_again_on_next_day_and_on_changed_search(env):
+    p = env["portal"](stock(35)); ibw.fetch(S); p.calls.clear()
+    ibw.fetch({**S, "zimmer_von": 2}); assert p.calls == [1, 2, 3, 4]      # Suche geändert
+    p.calls.clear(); env["now"] = T0 + timedelta(days=1)
+    ibw.fetch(S); assert p.calls == [1, 2, 3, 4]                            # neuer Tag
+
+def test_stock_smaller_than_two_pages(env):
+    p = env["portal"](stock(7)); r = ibw.fetch(S)
+    assert p.calls == [1] and r.outcome == "ok" and r.raw_count == 7
+    p.calls.clear(); ibw.fetch(S); assert p.calls == [1]
+
+def test_empty_stock_is_ok(env):
+    env["portal"]([]); r = ibw.fetch(S)
+    assert r.outcome == "ok" and r.listings == [] and r.present_ids == set()
+
+def test_present_ids_before_and_after_a_full_run(env):
+    items = stock(30); items[25] = item(5, rooms="1,0")                    # ID 5 passt nicht zum Filter
+    p = env["portal"](items); p.fail[3] = FakeResponse(status=503)
+    assert ibw.fetch(S).outcome == "error"                                 # voller Lauf scheitert
+    r = ibw.fetch(S)                                                       # normaler Lauf, noch kein M
+    assert p.calls[-2:] == [1, 2] and r.present_ids == P(*range(1, 31))    # im Zweifel alle
+    p.fail.clear(); env["now"] = T0 + timedelta(seconds=ibw.FULL_RETRY_SECONDS)
+    r = ibw.fetch(S)                                                       # voller Lauf gelingt
+    assert r.present_ids == P(*range(1, 31)) - P(5)
+    p.items = [i for i in p.items if i["id"] != 12]                        # 12 verschwindet (Seite 2 von 3)
+    r = ibw.fetch(S)
+    assert "inberlinwohnen-12" not in r.present_ids and "inberlinwohnen-3" in r.present_ids
+
+def test_new_matching_flat_enters_present_ids_on_a_normal_run(env):
+    p = env["portal"](stock(30)); ibw.fetch(S)
+    p.items.insert(0, item(31)); r = ibw.fetch(S)
+    assert p.calls[-2:] == [1, 2] and "inberlinwohnen-31" in r.present_ids
+    r = ibw.fetch(S); assert "inberlinwohnen-31" in r.present_ids          # bleibt gemerkt
+
+def test_narrowed_filter_drops_old_matches(env):
+    env["portal"](stock(30))
+    assert len(ibw.fetch(S).present_ids) == 30
+    assert ibw.fetch({**S, "bezirke": ["Mitte"]}).present_ids == set()      # alle Wohnungen liegen in Pankow
+
+def test_failed_full_run_backs_off_for_an_hour(env):
+    p = env["portal"](stock(35)); p.fail[4] = FakeResponse(status=500)
+    r = ibw.fetch(S)
+    assert r.outcome == "error" and r.http_status == 500 and r.listings == [] and r.present_ids is None
+    p.calls.clear(); env["now"] = T0 + timedelta(minutes=5)
+    assert ibw.fetch(S).outcome == "ok" and p.calls == [1, 2]              # normaler Lauf dazwischen
+    p.calls.clear(); env["now"] = T0 + timedelta(seconds=ibw.FULL_RETRY_SECONDS - 1)
+    ibw.fetch(S); assert p.calls == [1, 2]
+    p.calls.clear(); p.fail.clear(); env["now"] = T0 + timedelta(seconds=ibw.FULL_RETRY_SECONDS)
+    ibw.fetch(S); assert p.calls == [1, 2, 3, 4]
+    p.calls.clear(); ibw.fetch(S); assert p.calls == [1, 2]                # erledigt für heute
+
+def test_page_without_livewire_data_is_suspect_and_gives_no_partial_result(env):
+    p = env["portal"](stock(35)); p.fail[2] = FakeResponse(text="<html>Wartung</html>")
+    r = ibw.fetch(S)
+    assert r.outcome == "suspect" and r.http_status == 200 and r.listings == [] and r.present_ids is None
+
+def test_network_error_never_raises(env, monkeypatch):
+    def boom(*a, **k): raise OSError("kein Netz")
+    monkeypatch.setattr(ibw.requests, "get", boom)
+    r = ibw.fetch(S)
+    assert r.outcome == "error" and "OSError" in r.error
+
+def test_too_many_pages_is_an_error(env):
+    env["portal"](stock((ibw.MAX_PAGES + 1) * 2), per_page=2)
+    r = ibw.fetch(S)
+    assert r.outcome == "error" and "Seiten" in r.error
+
+def test_flat_shifting_between_pages_is_counted_once(env, monkeypatch):     # Review Focus 5
+    p = env["portal"](stock(30))
+    orig = p.get
+    def shifting(url, params=None, **kw):
+        if params["page"] == 2 and not any(i["id"] == 31 for i in p.items):
+            p.items.insert(0, item(31))                         # neue Wohnung mitten im Lauf
+        return orig(url, params=params, **kw)
+    monkeypatch.setattr(ibw.requests, "get", shifting)
+    r = ibw.fetch(S)
+    got = [l["id"] for l in r.listings]
+    assert r.outcome == "ok" and len(got) == len(set(got))

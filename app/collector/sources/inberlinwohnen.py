@@ -10,10 +10,16 @@ import html
 import json
 import logging
 import math
+import random
 import re
+import time
 from dataclasses import dataclass, field
+from datetime import datetime
+
+import requests
 
 from collector import filters
+from collector.sources.base import FetchResult
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +29,18 @@ INVENTORY_MODE = "complete"
 URL = "https://www.inberlinwohnen.de/wohnungsfinder/"
 IMAGE_BASE = "https://www.inberlinwohnen.de/img/"
 PREFIX = "inberlinwohnen-"
+
+PAGES_PER_CYCLE = 2         # normaler Lauf: nur die neuesten Seiten
+MAX_PAGES = 150             # Sicherheitsgrenze für den vollen Lauf
+FULL_RETRY_SECONDS = 3600   # Pause nach einem gescheiterten vollen Lauf
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "de-DE,de;q=0.9",
+}
+
+_now = datetime.now      # Stellen für Tests
+_sleep = time.sleep
 
 _SNAPSHOT_RE = re.compile(r'wire:snapshot="([^"]*)"')
 
@@ -235,3 +253,104 @@ def parse(text: str, search: dict) -> tuple[list, int, bool]:
     """Dreiergruppe der gemeinsamen Schnittstelle; wertet text als Seite 1."""
     page = parse_page(text, search)
     return page.listings, page.raw_count, page_ok(page, 1)
+
+
+# --- Abruf ------------------------------------------------------------------
+# Der Finder zeigt den Bestand seitenweise, neueste zuerst. Einmal am Tag
+# werden alle Seiten gelesen (voller Lauf) und die Treffer gemerkt; sonst nur
+# die ersten Seiten. Eine Wohnung, die aus der ID-Liste verschwindet, gilt als
+# entfernt (present_ids); der Zustand lebt nur im Speicher.
+
+_state: dict[str, dict] = {}
+
+
+def reset_state() -> None:
+    _state.clear()
+
+
+def _state_for(search: dict) -> dict:
+    key = json.dumps(search, sort_keys=True, ensure_ascii=False)
+    name = search.get("name")
+    for old in [k for k in _state if k != key and json.loads(k).get("name") == name]:
+        del _state[old]   # geänderte Suche: alten Zustand verwerfen
+    return _state.setdefault(key, {"full_day": None, "matched": None, "full_failed_at": None})
+
+
+def _full_run_due(st: dict) -> bool:
+    now = _now()
+    if st["full_day"] == now.date():
+        return False
+    failed = st["full_failed_at"]
+    return failed is None or (now - failed).total_seconds() >= FULL_RETRY_SECONDS
+
+
+def _get_page(n: int, search: dict) -> tuple[requests.Response, Page]:
+    resp = requests.get(URL, params={"page": n}, headers=HEADERS, timeout=30)
+    page = parse_page(resp.text, search) if resp.status_code == 200 else Page()
+    return resp, page
+
+
+def _present_ids(st: dict, first: Page) -> set[str]:
+    listed = {f"{PREFIX}{i}" for i in first.item_ids}
+    if st["matched"] is None:
+        return listed   # noch kein voller Lauf: im Zweifel alle
+    st["matched"] &= listed
+    return set(st["matched"])
+
+
+def _run(search: dict, st: dict, full: bool) -> FetchResult:
+    name = search.get("name")
+    resp, first = _get_page(1, search)
+    if resp.status_code != 200:
+        return FetchResult.failed(f"HTTP {resp.status_code} auf Seite 1", http_status=resp.status_code)
+    if not page_ok(first, 1):
+        return FetchResult([], 0, 200, False)
+    total, per_page = len(first.item_ids), first.per_page
+    pages = max(1, math.ceil(total / per_page))
+    if full and pages > MAX_PAGES:
+        return FetchResult.failed(f"{pages} Seiten, Sicherheitsgrenze {MAX_PAGES} überschritten")
+    pages = pages if full else min(PAGES_PER_CYCLE, pages)
+
+    results = [first]
+    for n in range(2, pages + 1):
+        _sleep(random.uniform(1, 2))
+        resp, nxt = _get_page(n, search)
+        if resp.status_code != 200:
+            return FetchResult.failed(f"HTTP {resp.status_code} auf Seite {n}", http_status=resp.status_code)
+        if not page_ok(nxt, n, total, per_page):
+            return FetchResult([], 0, 200, False)
+        results.append(nxt)
+
+    listings, seen = [], set()
+    for pg in results:   # Wohnung kann beim Blättern verrutschen: erstes Vorkommen gewinnt
+        for l in pg.listings:
+            if l["id"] not in seen:
+                seen.add(l["id"])
+                listings.append(l)
+    raw = sum(pg.raw_count for pg in results)
+    ids = {l["id"] for l in listings}
+    if full:
+        st["full_day"], st["full_failed_at"], st["matched"] = _now().date(), None, ids
+    elif st["matched"] is not None:
+        st["matched"] |= ids
+    present = _present_ids(st, first)
+    note = f" (voller Lauf, {pages} Seiten)" if full else ""
+    log.info(f"[{NAME}] [{name}] {len(listings)}/{raw} Inserate nach Filtern{note}")
+    return FetchResult(listings, raw, 200, True, present_ids=present)
+
+
+def fetch(search: dict) -> FetchResult:
+    """Ruft eine Suche ab (je nach Zustand voller oder normaler Lauf). Wirft nie."""
+    st, full = None, False
+    try:
+        st = _state_for(search)
+        full = _full_run_due(st)
+        result = _run(search, st, full)
+    except Exception as e:
+        result = FetchResult.failed(f"{type(e).__name__}: {e}")
+    if result.outcome != "ok":
+        log.warning(f"[{NAME}] [{search.get('name')}] Abruf fehlgeschlagen: "
+                    f"{result.error or 'Seite nicht lesbar'}")
+        if full and st is not None:
+            st["full_failed_at"] = _now()
+    return result
