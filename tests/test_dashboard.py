@@ -154,12 +154,28 @@ def test_health_lists_all_sources(tmp_path, client):
     (tmp_path / "gewobag_config.json").write_text(json.dumps({"searches": [
         {"name": "G1"}, {"name": "alt", "source": "gewobag"}]}))
     data = client.get("/api/health").get_json()
-    assert set(data) == {"kleinanzeigen", "gewobag", "howoge", "inberlinwohnen"}
+    assert set(data) == {"kleinanzeigen", "gewobag", "howoge", "inberlinwohnen",
+                         "collector"}
     # Namen kommen aus settings(): Altlast-Suche mit source=gewobag fehlt
     assert [s["name"] for s in data["gewobag"]["searches"]] == ["G1"]
-    for source in data:
+    for source in set(data) - {"collector"}:
         assert data[source]["healthy"] is True
         assert data[source]["searches"]
+
+
+def test_health_reports_collector_heartbeat(tmp_path, client):
+    (tmp_path / "collector.heartbeat").write_text(datetime.now().isoformat())
+    data = client.get("/api/health").get_json()
+    assert data["collector"]["alive"] is True
+    assert 0 <= data["collector"]["age_seconds"] < 60
+    assert "kleinanzeigen" in data
+
+
+def test_health_without_heartbeat_file(client):
+    data = client.get("/api/health").get_json()
+    assert data["collector"] == {"heartbeat_at": None, "age_seconds": None,
+                                 "alive": False}
+    assert "howoge" in data
 
 
 def test_index_has_inberlinwohnen_config_box(client):
@@ -188,7 +204,8 @@ def test_routes_work_under_a_real_threaded_server(tmp_path):
     try:
         assert call("/api/stats")["total"] == 2
         assert len(call("/api/listings")) == 2
-        assert set(call("/api/health")) == {"kleinanzeigen", "gewobag", "howoge", "inberlinwohnen"}
+        assert set(call("/api/health")) == {"kleinanzeigen", "gewobag", "howoge",
+                                            "inberlinwohnen", "collector"}
         assert call("/api/mark_seen", "POST") == {"ok": True}
         assert call("/api/stats")["new"] == 0
         assert call("/api/delete/kleinanzeigen-1", "DELETE") == {"ok": True}

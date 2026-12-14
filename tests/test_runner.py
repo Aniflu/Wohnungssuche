@@ -272,3 +272,53 @@ def test_failing_cycle_is_still_scheduled(store, monkeypatch):
     clock.now += timedelta(seconds=30)
     runner.tick()
     assert a.calls == ["s1"]
+
+
+def test_heartbeat_at_tick_start_and_after_each_search(store):
+    beats = []
+    clock = FakeClock(DAY)
+    src = fake_source(results=[ok("howoge-1")])
+    runner = make(store, clock, [src], {"howoge": cfg(("s1", "s2"))})
+    runner.heartbeat_fn = lambda: beats.append(1)
+    runner.tick()
+    assert src.calls == ["s1", "s2"]
+    assert len(beats) == 3
+
+
+def test_heartbeat_even_when_nothing_is_due(store):
+    beats = []
+    clock = FakeClock(DAY)
+    src = fake_source(results=[ok("howoge-1")])
+    runner = make(store, clock, [src], {"howoge": cfg()})
+    runner.tick()
+    runner.heartbeat_fn = lambda: beats.append(1)
+    runner.tick()
+    assert src.calls == ["s1"]
+    assert len(beats) == 1
+
+
+def test_heartbeat_during_nightly_check_pauses(store):
+    beats = []
+    store.upsert_listings([listing(id=f"howoge-{i}", source="howoge")
+                           for i in range(1, 4)],
+                          NIGHT_0300 - timedelta(minutes=10))
+    clock = FakeClock(NIGHT_0300)
+    src = fake_source(results=[ok("howoge-1")], alive="alive")
+    runner = make(store, clock, [src], {"howoge": cfg()})
+    runner.heartbeat_fn = lambda: beats.append(1)
+    runner.tick()
+    assert len(src.alive_calls) >= 3
+    assert len(beats) > 1
+    assert len(beats) >= len(clock.sleeps)
+
+
+def test_failing_heartbeat_fn_does_not_stop_the_tick(store):
+    def boom():
+        raise RuntimeError("kaputt")
+
+    clock = FakeClock(DAY)
+    src = fake_source(results=[ok("howoge-1")])
+    runner = make(store, clock, [src], {"howoge": cfg()})
+    runner.heartbeat_fn = boom
+    runner.tick()
+    assert src.calls == ["s1"]

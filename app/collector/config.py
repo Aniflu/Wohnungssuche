@@ -10,6 +10,7 @@ log = logging.getLogger(__name__)
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DB_FILE = DATA_DIR / "wohnungsmonitor.db"
 LOG_FILE = DATA_DIR / "crawler.log"
+HEARTBEAT_FILE = DATA_DIR / "collector.heartbeat"
 
 CONFIG_FILENAMES = {
     "kleinanzeigen": "config.json",

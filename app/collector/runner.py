@@ -20,15 +20,28 @@ INTERVAL_JITTER = 0.3
 
 class Runner:
     def __init__(self, store, sources: dict, config_cache, *,
-                 now_fn=datetime.now, sleep_fn=time.sleep, rng=random):
+                 now_fn=datetime.now, sleep_fn=time.sleep, rng=random,
+                 heartbeat_fn=lambda: None):
         self.store = store
         self.sources = sources
         self.config_cache = config_cache
         self.now_fn = now_fn
         self.sleep_fn = sleep_fn
         self.rng = rng
+        self.heartbeat_fn = heartbeat_fn
+
+    def _beat(self) -> None:
+        try:
+            self.heartbeat_fn()
+        except Exception:
+            log.exception("Herzschlag fehlgeschlagen")
+
+    def _housekeeping_sleep(self, seconds: float) -> None:
+        self._beat()
+        self.sleep_fn(seconds)
 
     def tick(self) -> None:
+        self._beat()
         for name in self.sources:
             try:
                 self._tick_source(name)
@@ -71,7 +84,8 @@ class Runner:
     def _housekeeping(self, name, module, s, now) -> None:
         log.info("[%s] Nächtliche Prüfung beginnt", name)
         result = presence.run_housekeeping(self.store, name, module.check_alive,
-                                           now, s["quiet"], sleep_fn=self.sleep_fn)
+                                           now, s["quiet"],
+                                           sleep_fn=self._housekeeping_sleep)
         log.info("[%s] Nächtliche Prüfung: %d geprüft, %d verschwunden%s", name,
                  result.checked, len(result.gone_ids),
                  "" if result.reliable else f" (unzuverlässig: {result.reason})")
@@ -86,6 +100,7 @@ class Runner:
                 if i:
                     self.sleep_fn(self.rng.uniform(*SEARCH_PAUSE))
                 results.append(self._run_search(name, module, search, s))
+                self._beat()
             if module.INVENTORY_MODE == "complete":
                 presence.apply_complete_cycle(self.store, name, results,
                                               self.now_fn())

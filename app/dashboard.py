@@ -15,6 +15,7 @@ from collector import health
 from collector.config import (CONFIG_FILENAMES, DATA_DIR, ConfigCache, settings,
                               validate_config, write_config_atomic)
 from collector.store import Store
+from collector.watchdog import read_heartbeat
 
 LOG_LINES = 200
 
@@ -25,6 +26,7 @@ def create_app(data_dir: Path) -> Flask:
     db_path = data_dir / "wohnungsmonitor.db"
     configs = ConfigCache(data_dir)
     log_file = data_dir / "crawler.log"
+    heartbeat_file = data_dir / "collector.heartbeat"
 
     def get_store() -> Store:
         """Ein Store je Anfrage: sqlite-Verbindungen dürfen nicht zwischen den
@@ -114,7 +116,9 @@ def create_app(data_dir: Path) -> Flask:
         for source in CONFIG_FILENAMES:
             cfg, _ = configs.load(source)
             searches[source] = [s["name"] for s in settings(cfg)["searches"]]
-        return jsonify(health.report(get_store(), searches))
+        report = health.report(get_store(), searches)
+        report["collector"] = read_heartbeat(heartbeat_file, datetime.now())
+        return jsonify(report)
 
     return app
 

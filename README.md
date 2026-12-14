@@ -190,6 +190,10 @@ Je Quelle (`kleinanzeigen`, `gewobag`, `howoge`, `inberlinwohnen`) liefert die A
 
 Eine Störung endet nur durch ihr eigenes Erfolgsereignis (nächster `ok`-Abruf der Suche, wieder gültige Config, nächster verlässlicher Nachtlauf). Das Entstehen und Ende einer Störung steht auch im Log.
 
+## Wächter
+
+Der Sammler schreibt regelmäßig einen Herzschlag (`data/collector.heartbeat`): zu Beginn jedes Takts, nach jeder Suche und bei jeder Pause der nächtlichen Prüfung. Bleibt er länger als 30 Minuten aus, hängt der Sammler. Ein Wächter-Thread schreibt dann die Zeile `[ALARM] Sammler ohne Herzschlag seit N Minuten ...` ins Log und beendet den Prozess, Docker startet den Container neu. `/api/health` enthält dazu den Block `collector` mit `heartbeat_at`, `age_seconds` und `alive`.
+
 ## Updates einspielen
 
 ```bash
@@ -231,6 +235,7 @@ wohnungsmonitor/
 │   │   ├── clock.py          # Nachtruhe, aktive Minuten, Nachtprüfung
 │   │   ├── filters.py        # Stichwort-Filter
 │   │   ├── presence.py       # Wann gilt ein Inserat als verschwunden?
+│   │   ├── watchdog.py       # Wächter: beendet einen hängenden Sammler
 │   │   ├── health.py         # Störungen und /api/health-Bericht
 │   │   ├── matching.py       # match_key: gleiche Wohnung aus mehreren Quellen zusammenfassen
 │   │   ├── migrate.py        # einmalige Übernahme der alten JSON-Dateien
@@ -249,6 +254,7 @@ wohnungsmonitor/
 │   ├── gewobag_config.json       # Gewobag-Konfiguration
 │   ├── howoge_config.json        # HOWOGE-Konfiguration
 │   ├── inberlinwohnen_config.json # inberlinwohnen-Konfiguration
+│   ├── collector.heartbeat       # Herzschlag des Sammlers (Zeitstempel)
 │   ├── crawler.log               # gemeinsames Log aller Quellen (rotierend)
 │   └── *.json.migrated           # Reste der einmaligen Übernahme alter Daten (listings.json, howoge_listings.json)
 ├── Dockerfile

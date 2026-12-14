@@ -28,6 +28,7 @@ The entrypoint stops the whole container when either process dies, so Docker res
 | `clock.py` | pure time helpers: quiet hours, active minutes, night label, housekeeping due |
 | `filters.py` | keyword filters (see "Listing filters") |
 | `presence.py` | deciding what is gone: complete cycles and the nightly check with control probe |
+| `watchdog.py` | `Watchdog`: heartbeat file plus daemon thread that ends the process when the heartbeat is stale; `read_heartbeat()` for the dashboard |
 | `health.py` | problems lifecycle, `alert()` hook (log only), health report for `/api/health` |
 | `migrate.py` | one-time import of the legacy JSON files |
 | `sources/__init__.py` | `SOURCES` registry (name -> module) |
@@ -83,7 +84,11 @@ Nothing is marked gone in a run that is not `ok`; when in doubt, keep data. Gone
 - `config` problem: opens when a config file is invalid (JSON, `searches` list, every search has a unique `name`, `check_interval_seconds` >= 60, `quiet_hours`, `housekeeping_hour`); the collector keeps working with the last valid version. Closes when the file reads valid again.
 - `housekeeping` problem: see control probe above.
 - Each problem closes only through its own success event — an `ok` fetch does not clear a config or housekeeping problem. `alert(text)` is an attach point that only logs (alert channel deliberately deferred); a problem is re-alerted every 24 h while open.
-- `GET /api/health` returns per source `healthy`, the open `problems` (`kind`, `subject`, `since`, `detail`) and per search `last_run_at`, `last_outcome`, `last_ok_at`, `last_raw_count`, `last_error`.
+- `GET /api/health` also returns a `collector` block (`heartbeat_at`, `age_seconds`, `alive`; `alive` = heartbeat younger than 1800 s) read from `collector.heartbeat`. It returns per source `healthy`, the open `problems` (`kind`, `subject`, `since`, `detail`) and per search `last_run_at`, `last_outcome`, `last_ok_at`, `last_raw_count`, `last_error`.
+
+### Watchdog
+
+`Watchdog` (`watchdog.py`) runs as a daemon thread inside the collector process. Why in-process: the collector sends the alerts itself, so a hang would otherwise be silent. The runner knows only a `heartbeat_fn`; it beats at the start of each tick, after each search, and in every pause of the nightly check. If no beat comes for `MAX_AGE_SECONDS` = 1800 s (a full portal run may take 600 s), the thread logs `[ALARM] ... Herzschlag ...`, calls `logging.shutdown()` and `os._exit(1)`; the entrypoint then stops the container and Docker restarts it. The check runs every 30 s. A heartbeat file that cannot be written is logged once per failure streak; the in-memory timestamp still protects against hangs.
 
 ### Scheduling and Nachtruhe
 
@@ -100,6 +105,7 @@ The runner ticks every 30 s; due times live in `source_state`, so restarts do no
 - `gewobag_config.json` — Gewobag searches (`bezirke`, `zimmer_von`/`bis`, ...); auto-created if missing.
 - `howoge_config.json` — HOWOGE searches + `check_interval_seconds`; auto-created if missing.
 - `inberlinwohnen_config.json` — inberlinwohnen searches + `check_interval_seconds`; auto-created if missing.
+- `collector.heartbeat` — ISO timestamp of the collector's last heartbeat (display only; the watchdog uses in-memory time).
 - `crawler.log` — shared rotating log (5 MB x 3) with the source in the prefix; tailed by `docker compose logs` and `/api/log`. `howoge_crawler.log` is no longer written.
 - `listings.json.migrated`, `howoge_listings.json.migrated` — leftovers of the one-time import: on first start with an empty database `migrate_legacy()` imports `listings.json`/`howoge_listings.json` (kleinanzeigen IDs get the `kleinanzeigen-` prefix; `is_new: false` becomes `seen_at = first_seen_at`) and renames the files. Unreadable files stay in place with an error in the log. `housekeeping_state.json` is obsolete.
 
