@@ -2,6 +2,8 @@
 
 Grundsatz: im Zweifel Daten behalten. Weder ein unvollständiger Zyklus noch
 ein Housekeeping ohne verlässliche Kontrollanzeigen markiert etwas als weg.
+Die neueste Kontrollanzeige wird vor dem Markieren noch einmal geprüft, damit
+eine Sperre mitten im Lauf nicht zu falschen "weg"-Meldungen führt.
 """
 import logging
 import time
@@ -54,7 +56,7 @@ def _unreliable(store, source, checked, reason, now) -> HousekeepingResult:
 def run_housekeeping(store, source: str, check_alive, now: datetime,
                      quiet: tuple[int, int],
                      sleep_fn=time.sleep) -> HousekeepingResult:
-    active = store.active_listings(source)  # neueste last_seen_at zuerst
+    active = store.active_listings(source)
     controls = [
         item for item in active
         if active_minutes_between(datetime.fromisoformat(item["last_seen_at"]),
@@ -89,6 +91,12 @@ def run_housekeeping(store, source: str, check_alive, now: datetime,
             gone.append(item["id"])
 
     if gone:
+        # Sperre mitten im Lauf? Dann wäre alles danach fälschlich "gone".
+        status = check(controls[0])
+        if status != "alive":
+            reason = (f"Kontrollanzeige {controls[0]['id']} ist bei der "
+                      f"Wiederholungsprüfung am Ende {status}")
+            return _unreliable(store, source, checked, reason, now)
         store.mark_gone(gone, now)
         for listing_id in gone:
             log.info("Inserat verschwunden (Einzelprüfung): %s", listing_id)

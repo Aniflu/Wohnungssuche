@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 
-from collector.presence import (CONTROL_COUNT, PAUSE_SECONDS,
-                                apply_complete_cycle, run_housekeeping)
+from collector.presence import (PAUSE_SECONDS, apply_complete_cycle,
+                                run_housekeeping)
 from collector.sources.base import FetchResult
 from conftest import listing
 
@@ -85,7 +85,7 @@ def test_housekeeping_trusts_results_when_controls_are_alive(store):
 
     r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
     assert r.reliable and len(r.gone_ids) == 8  # 80 % weg ist ok, keine 30-%-Bremse
-    assert r.checked == 12
+    assert r.checked == 13  # 12 Anzeigen + Wiederholungsprüfung der Kontrolle
     assert store.problems("kleinanzeigen") == []
     assert len(store.active_listings("kleinanzeigen")) == 4
 
@@ -173,17 +173,48 @@ def test_hidden_listings_are_checked_too(store):
     assert r.gone_ids == ["kleinanzeigen-old0"]
 
 
-def test_controls_are_limited_and_not_checked_twice(store):
-    seed(store, old=2, fresh=5)
+def test_controls_are_limited_and_newest_first(store):
+    for i in range(5):  # new0 ist am ältesten, new4 am neuesten
+        store.upsert_listings([listing(id=f"kleinanzeigen-new{i}")],
+                              NIGHT - timedelta(minutes=50 - i))
     seen = []
 
     def checker(item):
         seen.append(item["id"])
-        return "alive"
+        return "gone" if item["id"] == "kleinanzeigen-new1" else "alive"
 
     r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
-    assert r.checked == 7 and len(seen) == 7 and len(set(seen)) == 7
-    assert CONTROL_COUNT == 3
+    assert r.reliable and r.gone_ids == ["kleinanzeigen-new1"]
+    assert seen[:3] == ["kleinanzeigen-new4", "kleinanzeigen-new3",
+                        "kleinanzeigen-new2"]
+    assert seen[3:5] == ["kleinanzeigen-new1", "kleinanzeigen-new0"]
+    assert seen[5:] == ["kleinanzeigen-new4"]  # Wiederholungsprüfung
+    assert r.checked == len(seen) == 6
+
+
+def test_block_starting_mid_run_marks_nothing(store):
+    seed(store, old=10, fresh=2)
+    calls = []
+
+    def checker(item):
+        calls.append(item["id"])
+        return "alive" if len(calls) <= 6 else "gone"  # Sperre ab dem 7. Aufruf
+
+    r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
+    assert not r.reliable and r.gone_ids == []
+    assert "Wiederholungsprüfung" in r.reason and calls[0] in r.reason
+    assert calls[-1] == calls[0] and r.checked == 13
+    assert len(store.active_listings("kleinanzeigen")) == 12
+    assert store.problems("kleinanzeigen")[0]["kind"] == "housekeeping"
+
+
+def test_end_recheck_is_skipped_when_nothing_is_gone(store):
+    seed(store, old=3, fresh=2)
+    calls = []
+    r = run_housekeeping(store, "kleinanzeigen",
+                         lambda i: calls.append(i["id"]) or "alive", NIGHT, Q,
+                         sleep_fn=no_sleep)
+    assert r.reliable and r.checked == 5 and len(calls) == len(set(calls)) == 5
 
 
 def test_pause_between_checks(store):
