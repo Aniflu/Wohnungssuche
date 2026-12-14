@@ -83,3 +83,16 @@ def test_visible_listings_order_is_deterministic_for_equal_timestamps(store):
     store.upsert_listings([listing(id=f"kleinanzeigen-{n}") for n in ("c", "a", "b")], T0)
     ids = [r["id"] for r in store.visible_listings()]
     assert ids == ["kleinanzeigen-a", "kleinanzeigen-b", "kleinanzeigen-c"]
+
+
+def test_import_listing_keeps_explicit_timestamps_and_skips_existing_id(store):
+    row = {"id": "gewobag-x", "source": "gewobag", "title": "T", "price": None,
+           "first_seen_at": "2026-01-01T08:00:00", "last_seen_at": "2026-01-01T08:00:00",
+           "seen_at": None}
+    store.import_listing(row)
+    store.import_listing({**row, "title": "anders"})
+    [item] = store.visible_listings()
+    assert (item["title"], item["price"], item["found_at"], item["is_new"]) == (
+        "T", "", "2026-01-01T08:00:00", True)
+    store.import_listing({**row, "id": "gewobag-y", "seen_at": "2026-01-02T08:00:00"})
+    assert {i["id"]: i["is_new"] for i in store.visible_listings()}["gewobag-y"] is False

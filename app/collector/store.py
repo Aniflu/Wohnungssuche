@@ -127,6 +127,23 @@ class Store:
                     new_count += 1
         return new_count
 
+    def import_listing(self, row: dict) -> None:
+        """Einmaliger Altdaten-Import: Zeitstempel kommen explizit von außen,
+        eine vorhandene ID bleibt unangetastet."""
+        values = {f: row.get(f) or "" for f in TEXT_FIELDS}
+        with self._tx() as c:
+            c.execute(
+                "INSERT OR IGNORE INTO listings (id, source, title, price, "
+                "location, description, url, image, search_name, first_seen_at, "
+                "last_seen_at, status, seen_at, missed_runs) VALUES (:id, "
+                ":source, :title, :price, :location, :description, :url, "
+                ":image, :search_name, :first_seen_at, :last_seen_at, "
+                "'active', :seen_at, 0)",
+                {**values, "id": row["id"], "source": row["source"],
+                 "first_seen_at": row["first_seen_at"],
+                 "last_seen_at": row["last_seen_at"],
+                 "seen_at": row.get("seen_at")})
+
     def mark_missing(self, source: str, present_ids: set[str],
                      now: datetime) -> list[str]:
         gone = []
