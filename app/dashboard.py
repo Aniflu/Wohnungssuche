@@ -89,14 +89,15 @@ def create_app(data_dir: Path) -> Flask:
 
     @app.route("/api/config", methods=["GET", "POST"])
     def api_config():
-        path = config_path(request.args.get("source", "kleinanzeigen"))
+        source = request.args.get("source", "kleinanzeigen")
+        path = config_path(source)
         if request.method == "GET":
             try:
                 return jsonify(json.loads(path.read_text(encoding="utf-8")))
             except (OSError, ValueError):
                 return jsonify({})
         cfg = request.get_json(silent=True)
-        error = validate_config(cfg)
+        error = validate_config(cfg, source)
         if error:
             return jsonify({"ok": False, "error": error}), 400
         write_config_atomic(path, cfg)
@@ -118,7 +119,7 @@ def create_app(data_dir: Path) -> Flask:
         searches = {}
         for source in CONFIG_FILENAMES:
             cfg, _ = configs.load(source)
-            searches[source] = [s["name"] for s in settings(cfg)["searches"]]
+            searches[source] = [s["name"] for s in settings(cfg, source)["searches"]]
         report = health.report(get_store(), searches)
         report["collector"] = read_heartbeat(heartbeat_file, datetime.now())
         return jsonify(report)

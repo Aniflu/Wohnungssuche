@@ -61,7 +61,7 @@ class Runner:
         now = self.now_fn()
         cfg, err = self.config_cache.load(name)
         health.set_config_problem(self.store, name, err, now)
-        s = config.settings(cfg)
+        s = config.settings(cfg, name)
         health.sync_searches(self.store, name, [x["name"] for x in s["searches"]])
         state = self.store.get_state(name)
         if clock.in_quiet_hours(now, s["quiet"]):

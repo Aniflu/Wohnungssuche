@@ -15,3 +15,9 @@ def test_room_bounds_and_unknown_rooms():
     assert area_match("1", 3, s) and area_match("1", 4, s)
     assert not area_match("1", 2.5, s) and not area_match("1", 5, s)
     assert area_match("1", None, s)
+
+
+def test_plz_as_single_string_or_number_is_one_element():
+    assert area_match("10437", 3, {"plz": "10437"})
+    assert area_match("10437", 3, {"plz": 10437})
+    assert not area_match("10407", 3, {"plz": "10437"})

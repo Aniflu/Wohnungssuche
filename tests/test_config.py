@@ -144,3 +144,26 @@ def test_new_default_configs_are_valid_and_written(tmp_path, source):
 
 def test_every_source_has_label_config_and_module():
     assert set(SOURCE_LABELS) == set(CONFIG_FILENAMES) == set(SOURCES)
+
+
+@pytest.mark.parametrize("source", ["vonovia", "deutschewohnen"])
+def test_landlord_interval_below_900_is_rejected(source):
+    cfg = {"searches": [], "check_interval_seconds": 600}
+    assert validate_config(cfg, source) is not None
+    assert "900" in validate_config(cfg, source)
+    assert validate_config({**cfg, "check_interval_seconds": 900}, source) is None
+    assert validate_config(cfg, "adler") is None
+    assert validate_config(cfg) is None
+
+
+@pytest.mark.parametrize("source,expected", [("vonovia", 1050), ("deutschewohnen", 1050),
+                                             ("adler", 600), ("howoge", 300)])
+def test_settings_default_interval_per_source(source, expected):
+    assert settings({"searches": []}, source)["interval"] == expected
+    assert settings({"searches": []})["interval"] == 300
+
+
+def test_cache_falls_back_when_landlord_interval_too_fast(tmp_path):
+    (tmp_path / "vonovia_config.json").write_text('{"searches": [], "check_interval_seconds": 120}')
+    cfg, err = ConfigCache(tmp_path).load("vonovia")
+    assert err and cfg["check_interval_seconds"] == 1050

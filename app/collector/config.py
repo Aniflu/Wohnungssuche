@@ -123,7 +123,11 @@ def _is_hour(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 23
 
 
-def validate_config(cfg: object) -> str | None:
+# Vonovia und Deutsche Wohnen: Zugangsschlüssel-Abruf ist nur mit mäßiger Frequenz gebilligt
+MIN_INTERVAL_BY_SOURCE = {"vonovia": 900, "deutschewohnen": 900}
+
+
+def validate_config(cfg: object, source: str | None = None) -> str | None:
     """Deutscher Fehlertext oder None, wenn die Konfiguration brauchbar ist."""
     if not isinstance(cfg, dict):
         return "Die Konfiguration muss ein JSON-Objekt sein."
@@ -144,6 +148,10 @@ def validate_config(cfg: object) -> str | None:
         value = cfg["check_interval_seconds"]
         if not _is_number(value) or value < 60:
             return "Das Feld 'check_interval_seconds' muss eine Zahl von mindestens 60 sein."
+        minimum = MIN_INTERVAL_BY_SOURCE.get(source)
+        if minimum and value < minimum:
+            return (f"Das Feld 'check_interval_seconds' muss für diese Quelle mindestens "
+                    f"{minimum} betragen (Zugangsschlüssel-Abruf, mäßige Frequenz).")
     if "quiet_hours" in cfg:
         value = cfg["quiet_hours"]
         if not (isinstance(value, list) and len(value) == 2
@@ -185,7 +193,7 @@ class ConfigCache:
             cfg = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             return self._fallback(source), f"{path.name} ist nicht lesbar: {exc}"
-        error = validate_config(cfg)
+        error = validate_config(cfg, source)
         if error:
             return self._fallback(source), f"{path.name}: {error}"
         if source == "kleinanzeigen":
@@ -198,10 +206,11 @@ class ConfigCache:
         return cfg, None
 
 
-def settings(cfg: dict) -> dict:
+def settings(cfg: dict, source: str | None = None) -> dict:
+    default_interval = DEFAULT_CONFIGS.get(source, {}).get("check_interval_seconds", 300)
     quiet = cfg.get("quiet_hours")
     return {
-        "interval": cfg.get("check_interval_seconds", 300),
+        "interval": cfg.get("check_interval_seconds", default_interval),
         "quiet": tuple(quiet) if quiet is not None else (22, 6),
         "hk_hour": cfg.get("housekeeping_hour", 2),
         "searches": [s for s in cfg["searches"] if not _is_legacy_gewobag(s)],

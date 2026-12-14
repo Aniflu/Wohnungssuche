@@ -74,21 +74,31 @@ def _to_listing(entry: dict, brand: Brand, search: dict) -> dict:
     }
 
 
+def _is_rental(entry: dict) -> bool:
+    return str(entry.get("vermarktungsart_miete")) == "1"
+
+
 def parse_entries(entries: list, brand: Brand, search: dict) -> tuple[list, set, int, int]:
     """Wandelt Listeneinträge um. Gibt (Inserate nach Filtern, present_ids,
-    raw_count, unlesbare) zurück. Keine Mietangebote werden still übersprungen;
-    Einträge ohne wrk_id/slug zählen als unlesbar."""
+    Anzahl lesbarer Mietangebote, unlesbare) zurück. Keine Mietangebote werden
+    still übersprungen. Bei Mietangeboten gilt die wrk_id sofort als vorhanden,
+    auch wenn der Rest nicht lesbar ist (zählt dann als unlesbar)."""
     candidates = []
     present = set()
+    readable = 0
     unreadable = 0
     for entry in entries:
         try:
             if not isinstance(entry, dict):
                 raise ValueError("kein Objekt")
-            if not entry.get("wrk_id") or not entry.get("slug"):
-                raise ValueError("wrk_id/slug fehlt")
-            if entry.get("vermarktungsart_miete") != "1":
+            if not _is_rental(entry):
                 continue
+            if entry.get("wrk_id"):
+                present.add(f"{brand.name}-{entry['wrk_id']}")
+            else:
+                raise ValueError("wrk_id fehlt")
+            if not entry.get("slug"):
+                raise ValueError("slug fehlt")
             listing = _to_listing(entry, brand, search)
             rooms = entry.get("anzahl_zimmer")
             rooms = float(rooms) if rooms is not None else None
@@ -96,7 +106,7 @@ def parse_entries(entries: list, brand: Brand, search: dict) -> tuple[list, set,
             unreadable += 1
             log.debug(f"[{brand.name}] Eintrag nicht lesbar: {e}")
             continue
-        present.add(listing["id"])
+        readable += 1
         if filters.area_match(entry.get("plz"), rooms, search):
             candidates.append(listing)
     if unreadable:
@@ -106,12 +116,14 @@ def parse_entries(entries: list, brand: Brand, search: dict) -> tuple[list, set,
         "exclude_keywords": search.get("exclude_keywords", []),
         "exclude_title_keywords": search.get("exclude_title_keywords", []),
     })
-    return listings, present, len(present), unreadable
+    return listings, present, readable, unreadable
 
 
 def parse_page(text: str, brand: Brand, search: dict) -> tuple[list, set, int, bool, int | None, int]:
     """Liest eine Listenseite (JSON-Text). Gibt (Inserate, present_ids,
-    raw_count, page_ok, count laut Server, Anzahl Einträge der Seite) zurück."""
+    raw_count, page_ok, count laut Server, Anzahl Einträge der Seite) zurück.
+    Die Abfrage verlangt nur Mietangebote: eine Seite mit Einträgen, aber ohne
+    ein lesbares Mietangebot, deutet auf einen Formatwechsel."""
     try:
         data = json.loads(text)
     except (ValueError, TypeError):
@@ -120,9 +132,10 @@ def parse_page(text: str, brand: Brand, search: dict) -> tuple[list, set, int, b
     if not isinstance(entries, list):
         return [], set(), 0, False, None, 0
     listings, present, raw_count, unreadable = parse_entries(entries, brand, search)
-    page_ok = not (entries and not present and unreadable)
+    page_ok = not (entries and raw_count == 0)
     if not page_ok:
-        log.warning(f"[{brand.name}] Einträge vorhanden, aber keiner lesbar – Formatwechsel?")
+        log.warning(f"[{brand.name}] {len(entries)} Einträge, aber kein lesbares Mietangebot "
+                    f"({unreadable} nicht lesbar) – Formatwechsel?")
     count = None
     try:
         count = int(data["paging"]["info"]["count"])
@@ -155,6 +168,7 @@ def fetch_brand(brand: Brand, search: dict) -> FetchResult:
             headers = {**HEADERS, "x-von-search-token": token}
             listings, present, raw_count = [], set(), 0
             offset = 0
+            received = 0
             for page_no in range(1, MAX_PAGES + 1):
                 step = f"Liste Seite {page_no}"
                 url = (f"{brand.origin}{brand.list_path}?{COMMON_PARAMS}{brand.extra_params}"
@@ -173,9 +187,18 @@ def fetch_brand(brand: Brand, search: dict) -> FetchResult:
                     log.warning(f"[{brand.name}] [{name}] {step}: Antwort nicht lesbar")
                     return FetchResult(listings, raw_count, status, False, present_ids=present)
                 offset += PAGE_LIMIT
-                if count is None or offset >= count or n_entries < PAGE_LIMIT:
+                received += n_entries
+                if count is None:
+                    log.warning(f"[{brand.name}] [{name}] {step}: Gesamtzahl (count) fehlt – "
+                                f"Vollständigkeit nicht prüfbar")
+                    return FetchResult(listings, raw_count, status, False, present_ids=present)
+                if received >= count:
                     log.info(f"[{brand.name}] [{name}] {len(listings)}/{raw_count} Inserate nach Filtern")
                     return FetchResult(listings, raw_count, status, True, present_ids=present)
+                if n_entries < PAGE_LIMIT:
+                    log.warning(f"[{brand.name}] [{name}] {received} von {count} Einträgen erhalten "
+                                f"– Bestand unvollständig")
+                    return FetchResult(listings, raw_count, status, False, present_ids=present)
             log.warning(f"[{brand.name}] [{name}] Mehr als {MAX_PAGES} Seiten")
             return FetchResult.failed(f"Mehr als {MAX_PAGES} Seiten – Bestand unvollständig", 200)
     except Exception as e:

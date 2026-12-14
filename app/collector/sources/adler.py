@@ -101,29 +101,34 @@ def parse_page(text: str, search: dict) -> tuple[list, set, int, bool]:
     cards = soup.select("div.single-object")
     candidates = []
     present = set()
+    readable = 0
     unreadable = 0
     for card in cards:
         try:
-            if not card.get("data-object-id"):
+            object_id = card.get("data-object-id")
+            if not object_id:
                 raise ValueError("data-object-id fehlt")
+            # Sobald die ID bekannt ist, gilt das Inserat als vorhanden – auch
+            # wenn der Rest der Karte nicht lesbar ist.
+            present.add(f"{NAME}-{object_id}")
             listing, plz, rooms = _to_listing(card, search)
         except Exception as e:
             unreadable += 1
             log.debug(f"[{NAME}] [{name}] Karte nicht lesbar: {e}")
             continue
-        present.add(listing["id"])
+        readable += 1
         if filters.area_match(plz, rooms, search):
             candidates.append(listing)
     if unreadable:
         log.warning(f"[{NAME}] [{name}] {unreadable} Karten nicht lesbar")
 
-    page_ok = counter is not None and not (cards and not present) and counter <= len(cards)
+    page_ok = counter is not None and not (cards and not readable) and counter <= len(present)
     if counter is None:
         log.warning(f"[{NAME}] [{name}] Trefferzähler fehlt – Formatwechsel?")
-    elif cards and not present:
+    elif cards and not readable:
         log.warning(f"[{NAME}] [{name}] Karten vorhanden, aber keine lesbar – Formatwechsel?")
-    elif counter > len(cards):
-        log.warning(f"[{NAME}] [{name}] {counter} Treffer, aber nur {len(cards)} Karten – unvollständig")
+    elif counter > len(present):
+        log.warning(f"[{NAME}] [{name}] {counter} Treffer, aber nur {len(present)} erkannte Karten – unvollständig")
 
     # Standard dieser Quelle: keine Ausschlüsse (wie Gewobag).
     listings = filters.apply_keyword_filter(candidates, {

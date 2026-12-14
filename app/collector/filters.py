@@ -82,7 +82,10 @@ def area_match(plz, rooms, search: dict) -> bool:
     max_rooms (fehlt = keine Grenze). Unbekannte Zimmerzahl passt – lieber
     eins zu viel als eins verpasst. PLZ werden als Text verglichen, in der
     Konfiguration sind auch Zahlen erlaubt."""
-    wanted = {str(p).strip() for p in (search.get("plz") or [])}
+    plz_list = search.get("plz") or []
+    if isinstance(plz_list, (str, int)):
+        plz_list = [plz_list]
+    wanted = {str(p).strip() for p in plz_list}
     if wanted and str(plz).strip() not in wanted:
         return False
     if rooms is None:

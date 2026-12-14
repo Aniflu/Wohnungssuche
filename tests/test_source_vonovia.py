@@ -143,3 +143,66 @@ def test_exclude_keywords_apply():
     assert "deutschewohnen-1643670003" not in ids
     ids = {l["id"] for l in deutschewohnen.parse(text, {"name": "t", "plz": ["10365"]})[0]}
     assert "deutschewohnen-1643670003" in ids
+
+
+def _full_page(count, n=50):
+    entries = load("deutschewohnen_list.json")["results"][:n]
+    data = {"results": entries}
+    if count is not None:
+        data["paging"] = {"info": {"count": count}}
+    return data
+
+
+def test_server_caps_page_size_is_suspect(monkeypatch, caplog):
+    install(monkeypatch, [token_ok(), page(_full_page(81, 20))])
+    with caplog.at_level("WARNING"):
+        r = deutschewohnen.fetch({"name": "D"})
+    assert r.outcome == "suspect"
+    assert any("20" in m.getMessage() and "81" in m.getMessage() for m in caplog.records)
+
+
+def test_full_page_without_count_is_suspect(monkeypatch):
+    install(monkeypatch, [token_ok(), page(_full_page(None))])
+    assert deutschewohnen.fetch({"name": "D"}).outcome == "suspect"
+
+
+def test_empty_results_with_count_is_suspect(monkeypatch):
+    install(monkeypatch, [token_ok(), page({"results": [], "paging": {"info": {"count": 81}}})])
+    assert deutschewohnen.fetch({"name": "D"}).outcome == "suspect"
+
+
+def test_empty_results_with_count_zero_is_ok(monkeypatch):
+    install(monkeypatch, [token_ok(), page({"results": [], "paging": {"info": {"count": 0}}})])
+    assert deutschewohnen.fetch({"name": "D"}).outcome == "ok"
+
+
+def test_count_missing_on_second_page_is_suspect(monkeypatch):
+    install(monkeypatch, [token_ok(), page(_full_page(81)), page(_full_page(None, 31))])
+    assert deutschewohnen.fetch({"name": "D"}).outcome == "suspect"
+
+
+def test_page_without_any_rental_is_not_ok(caplog):
+    entries = load("vonovia_list.json")["results"][:3]
+    entries = [{**e, "vermarktungsart_miete": "0"} for e in entries]
+    text = json.dumps({"results": entries, "paging": {"info": {"count": 3}}})
+    with caplog.at_level("WARNING"):
+        assert vonovia.parse(text, {"name": "t"})[2] is False
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+
+
+def test_rental_flag_as_int_is_accepted():
+    entries = load("vonovia_list.json")["results"][:2]
+    entries = [{**e, "vermarktungsart_miete": 1} for e in entries]
+    _l, present, raw_count, unreadable = vonovia_api.parse_entries(entries, vonovia.BRAND, {"name": "t"})
+    assert len(present) == 2 and unreadable == 0
+
+
+def test_unreadable_rental_with_known_id_stays_present(caplog):
+    entries = load("vonovia_list.json")["results"][:2]
+    entries[1] = {**entries[1], "preis": "auf Anfrage"}
+    entries.append({k: v for k, v in entries[0].items() if k != "slug"} | {"wrk_id": "777"})
+    with caplog.at_level("WARNING"):
+        listings, present, raw_count, unreadable = vonovia_api.parse_entries(
+            entries, vonovia.BRAND, {"name": "t"})
+    assert unreadable == 2 and raw_count == 1
+    assert present == {f"vonovia-{e['wrk_id']}" for e in entries}

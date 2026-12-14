@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import requests
@@ -73,3 +74,16 @@ def test_fetch_network_error_never_raises(monkeypatch):
     monkeypatch.setattr(adler.requests, "get", raises(requests.ConnectionError("weg")))
     r = adler.fetch({"name": "A"})
     assert r.outcome == "error" and r.error == "ConnectionError: weg"
+
+
+def test_unreadable_card_with_known_id_stays_present():
+    html = ('<span class="object-found-count">1</span>'
+            '<div class="single-object" data-object-id="42"><h3>x</h3></div>')
+    _l, present, raw_count, page_ok = adler.parse_page(html, {"name": "A"})
+    assert present == {"adler-42"}
+
+
+def test_counter_compared_to_present_not_cards():
+    # Eine Karte ohne ID: 13 Karten, Zähler 13, aber nur 12 bekannte IDs
+    html = re.sub(r' data-object-id="[^"]*"', "", HTML, count=1)
+    assert adler.parse_page(html, {"name": "A"})[3] is False
