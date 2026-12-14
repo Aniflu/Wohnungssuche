@@ -52,6 +52,7 @@ class Page:
     readable: int = 0
     item_ids: list | None = None
     per_page: int | None = None
+    seen_ids: set = field(default_factory=set)   # ids aller lesbaren Wohnungen, vor dem Filtern
 
 
 def _unwrap(value):
@@ -215,6 +216,7 @@ def parse_page(text: str, search: dict) -> Page:
                                 f"id={it.get('id')!r} objectId={it.get('objectId')!r} title={it.get('title')!r}")
                     continue
                 page.readable += 1
+                page.seen_ids.add(f"{PREFIX}{it['id']}")
                 candidates.append(it)
 
         name = search.get("name", "")
@@ -276,8 +278,7 @@ def _state_for(search: dict) -> dict:
     return _state.setdefault(key, {"full_day": None, "matched": None, "full_failed_at": None})
 
 
-def _full_run_due(st: dict) -> bool:
-    now = _now()
+def _full_run_due(st: dict, now: datetime) -> bool:
     if st["full_day"] == now.date():
         return False
     failed = st["full_failed_at"]
@@ -298,7 +299,7 @@ def _present_ids(st: dict, first: Page) -> set[str]:
     return set(st["matched"])
 
 
-def _run(search: dict, st: dict, full: bool) -> FetchResult:
+def _run(search: dict, st: dict, full: bool, now: datetime) -> FetchResult:
     name = search.get("name")
     resp, first = _get_page(1, search)
     if resp.status_code != 200:
@@ -330,7 +331,10 @@ def _run(search: dict, st: dict, full: bool) -> FetchResult:
     raw = sum(pg.raw_count for pg in results)
     ids = {l["id"] for l in listings}
     if full:
-        st["full_day"], st["full_failed_at"], st["matched"] = _now().date(), None, ids
+        # Was der Lauf nie gesehen hat (beim Blättern verrutscht), gilt als vorhanden.
+        seen = set().union(*(pg.seen_ids for pg in results))
+        unseen = {f"{PREFIX}{i}" for i in first.item_ids} - seen
+        st["full_day"], st["full_failed_at"], st["matched"] = now.date(), None, ids | unseen
     elif st["matched"] is not None:
         st["matched"] |= ids
     present = _present_ids(st, first)
@@ -341,16 +345,16 @@ def _run(search: dict, st: dict, full: bool) -> FetchResult:
 
 def fetch(search: dict) -> FetchResult:
     """Ruft eine Suche ab (je nach Zustand voller oder normaler Lauf). Wirft nie."""
-    st, full = None, False
+    st, full, now = None, False, _now()
     try:
         st = _state_for(search)
-        full = _full_run_due(st)
-        result = _run(search, st, full)
+        full = _full_run_due(st, now)
+        result = _run(search, st, full, now)
     except Exception as e:
         result = FetchResult.failed(f"{type(e).__name__}: {e}")
     if result.outcome != "ok":
         log.warning(f"[{NAME}] [{search.get('name')}] Abruf fehlgeschlagen: "
                     f"{result.error or 'Seite nicht lesbar'}")
         if full and st is not None:
-            st["full_failed_at"] = _now()
+            st["full_failed_at"] = now
     return result

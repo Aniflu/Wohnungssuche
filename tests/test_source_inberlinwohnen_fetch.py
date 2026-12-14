@@ -122,3 +122,42 @@ def test_flat_shifting_between_pages_is_counted_once(env, monkeypatch):     # Re
     r = ibw.fetch(S)
     got = [l["id"] for l in r.listings]
     assert r.outcome == "ok" and len(got) == len(set(got))
+
+
+def test_shifted_flat_stays_present_after_a_full_run(env, monkeypatch):
+    p = env["portal"](stock(30))
+    orig = p.get
+    def shifting(url, params=None, **kw):
+        if params["page"] == 2 and not any(i["id"] == 31 for i in p.items):
+            p.items.insert(0, item(31))
+        return orig(url, params=params, **kw)
+    monkeypatch.setattr(ibw.requests, "get", shifting)
+    r = ibw.fetch(S)
+    assert r.outcome == "ok" and "inberlinwohnen-1" in r.present_ids       # Flat 1 rutschte auf Seite 4, nie gesehen
+    assert "inberlinwohnen-1" in ibw.fetch(S).present_ids                  # auch im folgenden normalen Lauf
+
+def test_flat_removed_during_full_run_keeps_unseen_flat_present(env, monkeypatch):
+    p = env["portal"](stock(30))
+    orig = p.get
+    def churn(url, params=None, **kw):
+        if params["page"] == 2 and any(i["id"] == 30 for i in p.items):
+            p.items = [i for i in p.items if i["id"] != 30] + [item(99)]   # 30 weg, 99 neu am Ende
+        return orig(url, params=params, **kw)
+    monkeypatch.setattr(ibw.requests, "get", churn)
+    r = ibw.fetch(S)
+    # ID 20 rückte von Seite 2 auf Seite 1 vor und wurde nie gesehen, ist aber noch gelistet
+    assert r.outcome == "ok" and "inberlinwohnen-20" in r.present_ids
+    assert "inberlinwohnen-20" in ibw.fetch(S).present_ids
+
+def test_backoff_after_exception_in_full_run(env, monkeypatch):
+    def boom(*a, **k): raise OSError("kein Netz")
+    monkeypatch.setattr(ibw.requests, "get", boom)
+    assert ibw.fetch(S).outcome == "error"
+    p = env["portal"](stock(35))
+    assert ibw.fetch(S).outcome == "ok" and p.calls == [1, 2]
+
+def test_backoff_after_failure_on_page_one(env):
+    p = env["portal"](stock(35)); p.fail[1] = FakeResponse(status=503)
+    assert ibw.fetch(S).outcome == "error"
+    p.fail.clear(); p.calls.clear()
+    assert ibw.fetch(S).outcome == "ok" and p.calls == [1, 2]
