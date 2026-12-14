@@ -3,7 +3,11 @@ liefert immer den kompletten aktuell passenden Bestand (`page`/`limit` werden
 vom Server ignoriert und daher nicht mitgeschickt), Fehlendes gilt als entfernt.
 
 Die Zimmerzahl kennt der Server nur als exakten Wert, nicht als Bereich –
-min_rooms/max_rooms werden deshalb lokal in parse() gefiltert."""
+min_rooms/max_rooms werden deshalb lokal in parse() gefiltert.
+
+Den Parameter wbs ignoriert der Server (geprüft am 2026-12-14: wbs=nein,
+wbs=ja und ohne wbs liefern dieselben 52 Objekte). Jedes Objekt trägt aber ein
+eigenes Feld "wbs" ("ja"/"nein"), nach dem parse() lokal filtert."""
 
 import json
 import logging
@@ -46,6 +50,16 @@ def _to_listing(obj: dict, search: dict) -> dict:
     }
 
 
+def _wbs_matches(obj: dict, wanted: str) -> bool:
+    """Lokaler WBS-Filter. Ohne Wunsch ("ja"/"nein") oder ohne lesbares Feld
+    am Objekt bleibt das Inserat drin – lieber eins zu viel als eins verpasst."""
+    if wanted not in ("ja", "nein"):
+        return True
+    value = obj.get("wbs")
+    actual = value.strip().lower() if isinstance(value, str) else None
+    return actual not in ("ja", "nein") or actual == wanted
+
+
 def parse(text: str, search: dict) -> tuple[list, int, bool]:
     """Liest die immoList-Antwort. Gibt (Inserate nach Zimmerfilter, Rohanzahl
     vor dem Filter, page_ok) zurück. page_ok heißt: gültiges JSON-Objekt mit
@@ -61,6 +75,7 @@ def parse(text: str, search: dict) -> tuple[list, int, bool]:
 
     min_rooms = search.get("min_rooms", 1)
     max_rooms = search.get("max_rooms", 99)
+    wbs = search.get("wbs")
     listings = []
     for obj in objects:
         try:
@@ -71,6 +86,8 @@ def parse(text: str, search: dict) -> tuple[list, int, bool]:
                 continue
             rooms = float(rooms)
             if not (min_rooms <= rooms <= max_rooms):
+                continue
+            if not _wbs_matches(obj, wbs):
                 continue
             listings.append(_to_listing(obj, search))
         except Exception as e:

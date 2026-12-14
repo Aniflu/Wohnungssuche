@@ -111,7 +111,7 @@ HOWOGE hat eine eigene Config-Datei `data/howoge_config.json`, einen eigenen "HO
 | Feld | Typ | Beschreibung |
 |---|---|---|
 | `kiez` | string[] | Berlin-Bezirksnamen (z.B. `"Friedrichshain-Kreuzberg"`, `"Mitte"`, `"Pankow"`), wird serverseitig an HOWOGEs API übergeben |
-| `wbs` | string | `"ja"` / `"nein"`, serverseitig gefiltert |
+| `wbs` | string | `"ja"` / `"nein"`, lokal gefiltert über das Feld `wbs` jedes Inserats (der Server ignoriert den Parameter) |
 | `min_rooms` / `max_rooms` | int | Zimmeranzahl-Bereich – clientseitiger Post-Filter, da HOWOGEs API nur exakte Zimmerzahlen akzeptiert, keine Bereiche |
 | `check_interval_seconds` | int | Eigenes Poll-Intervall, unabhängig vom Kleinanzeigen/Gewobag-Intervall |
 

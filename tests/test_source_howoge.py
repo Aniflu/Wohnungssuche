@@ -9,7 +9,7 @@ from conftest import raises, returns
 from collector.sources import SOURCES, base, howoge
 
 FIXTURE = (Path(__file__).parent / "fixtures" / "howoge_immolist.json").read_text(encoding="utf-8")
-SEARCH = {"name": "H", "kiez": ["Mitte"], "wbs": "nein"}
+SEARCH = {"name": "H", "kiez": ["Mitte"]}
 KEYS = {"id", "source", "title", "price", "location", "description", "url", "image", "search_name"}
 
 
@@ -62,6 +62,25 @@ def test_objects_without_uid_or_rooms_are_skipped():
     assert [l["id"] for l in listings] == ["howoge-1", "howoge-4"]
 
 
+def test_wbs_is_filtered_locally_because_the_server_ignores_it():
+    # Geprüft am 2026-12-14: der Endpoint liefert mit wbs=nein, wbs=ja und ohne
+    # wbs dieselben 52 Objekte; jedes Objekt trägt aber ein eigenes Feld "wbs".
+    def ids(search):
+        return [l["id"] for l in howoge.parse(FIXTURE, {**SEARCH, **search})[0]]
+
+    assert ids({"wbs": "nein"}) == ["howoge-8483", "howoge-10418"]
+    assert ids({"wbs": "ja"}) == ["howoge-10309", "howoge-10490"]
+    assert len(ids({})) == 4 and len(ids({"wbs": ""})) == 4
+    assert howoge.parse(FIXTURE, {**SEARCH, "wbs": "nein"})[1] == 4      # Rohanzahl bleibt
+
+
+def test_object_without_readable_wbs_field_is_kept():
+    objs = [{"uid": 1, "rooms": 3}, {"uid": 2, "rooms": 3, "wbs": None},
+            {"uid": 3, "rooms": 3, "wbs": "unbekannt"}, {"uid": 4, "rooms": 3, "wbs": "JA "}]
+    listings, _, _ = howoge.parse(json.dumps({"immoobjects": objs}), {**SEARCH, "wbs": "nein"})
+    assert [l["id"] for l in listings] == ["howoge-1", "howoge-2", "howoge-3"]
+
+
 def test_fetch_request_and_success(monkeypatch):
     seen = {}
 
@@ -70,12 +89,13 @@ def test_fetch_request_and_success(monkeypatch):
         return returns(text=FIXTURE)()
 
     monkeypatch.setattr(howoge.requests, "get", fake_get)
-    res = howoge.fetch({**SEARCH, "min_rooms": 3})
+    res = howoge.fetch({**SEARCH, "wbs": "nein", "min_rooms": 3})
     assert seen["url"] == "https://www.howoge.de/" and seen["timeout"] == 20
     assert seen["params"]["tx_howrealestate_json_list[kiez][]"] == ["Mitte"]
     assert seen["params"]["tx_howrealestate_json_list[wbs]"] == "nein"
     assert seen["params"]["type"] == "999"
-    assert (res.raw_count, len(res.listings), res.http_status, res.page_ok) == (4, 3, 200, True)
+    assert (res.raw_count, len(res.listings), res.http_status, res.page_ok) == (4, 1, 200, True)
+    assert res.listings[0]["id"] == "howoge-10418"
     assert res.outcome == "ok"
 
 
