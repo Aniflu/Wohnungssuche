@@ -2,12 +2,15 @@
 Methode ist genau eine Transaktion. Zeitstempel sind naive ISO-Strings."""
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 TEXT_FIELDS = ("title", "price", "location", "description", "url", "image",
                "search_name")
 MISSED_RUNS_UNTIL_GONE = 2
+STATE_FIELDS = ("next_due_at", "last_housekeeping_label")
+RUN_RETENTION = timedelta(days=14)
+GONE_RETENTION = timedelta(days=30)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS listings (
@@ -29,6 +32,34 @@ CREATE TABLE IF NOT EXISTS listings (
     missed_runs INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_listings_source_status ON listings (source, status);
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    search_name TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'suspect', 'error')),
+    http_status INTEGER,
+    raw_count INTEGER NOT NULL,
+    kept_count INTEGER NOT NULL,
+    new_count INTEGER NOT NULL,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_runs_search ON runs (source, search_name, started_at);
+CREATE TABLE IF NOT EXISTS source_state (
+    source TEXT PRIMARY KEY,
+    next_due_at TEXT,
+    last_housekeeping_label TEXT
+);
+CREATE TABLE IF NOT EXISTS problems (
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('fetch', 'config', 'housekeeping')),
+    subject TEXT NOT NULL DEFAULT '',
+    since TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    last_alert_at TEXT,
+    PRIMARY KEY (source, kind, subject)
+);
 """
 
 
@@ -37,8 +68,10 @@ class Store:
         # isolation_level=None: Transaktionen steuern wir selbst (_tx)
         self._conn = sqlite3.connect(str(path), isolation_level=None)
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
+        # busy_timeout zuerst: beim Containerstart öffnen zwei Prozesse
+        # gleichzeitig, der WAL-Wechsel muss dann warten statt zu scheitern
         self._conn.execute("PRAGMA busy_timeout=5000")
+        self._conn.execute("PRAGMA journal_mode=WAL")
         with self._tx() as c:
             # Eine Stelle für alle Tabellen, damit spätere Tasks sie erweitern
             for statement in SCHEMA.split(";"):
@@ -132,7 +165,7 @@ class Store:
         with self._tx() as c:
             rows = c.execute(
                 "SELECT * FROM listings WHERE status = 'active' "
-                "AND hidden_at IS NULL ORDER BY first_seen_at DESC").fetchall()
+                "AND hidden_at IS NULL ORDER BY first_seen_at DESC, id").fetchall()
         result = []
         for r in rows:
             item = {f: r[f] for f in ("id", "source", *TEXT_FIELDS)}
@@ -158,3 +191,115 @@ class Store:
     def is_empty(self) -> bool:
         with self._tx() as c:
             return c.execute("SELECT 1 FROM listings LIMIT 1").fetchone() is None
+
+    # --- Läufe ---
+
+    def record_run(self, source: str, search_name: str, started_at: datetime,
+                   duration_ms: int, outcome: str, http_status: int | None,
+                   raw_count: int, kept_count: int, new_count: int,
+                   error: str | None) -> None:
+        with self._tx() as c:
+            c.execute(
+                "INSERT INTO runs (source, search_name, started_at, "
+                "duration_ms, outcome, http_status, raw_count, kept_count, "
+                "new_count, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (source, search_name, started_at.isoformat(), duration_ms,
+                 outcome, http_status, raw_count, kept_count, new_count,
+                 error))
+
+    def _run(self, source: str, search_name: str, where: str,
+             order: str) -> dict | None:
+        with self._tx() as c:
+            row = c.execute(
+                f"SELECT * FROM runs WHERE source = ? AND search_name = ?{where} "
+                f"ORDER BY started_at {order}, id {order} LIMIT 1",
+                (source, search_name)).fetchone()
+        return dict(row) if row else None
+
+    def last_run(self, source: str, search_name: str) -> dict | None:
+        return self._run(source, search_name, "", "DESC")
+
+    def last_ok_run(self, source: str, search_name: str) -> dict | None:
+        return self._run(source, search_name, " AND outcome = 'ok'", "DESC")
+
+    def first_run(self, source: str, search_name: str) -> dict | None:
+        return self._run(source, search_name, "", "ASC")
+
+    def runs_since(self, source: str, search_name: str, since: datetime) -> int:
+        with self._tx() as c:
+            return c.execute(
+                "SELECT COUNT(*) FROM runs WHERE source = ? AND search_name = ? "
+                "AND started_at > ?",
+                (source, search_name, since.isoformat())).fetchone()[0]
+
+    # --- Quellen-Zustand ---
+
+    def get_state(self, source: str) -> dict:
+        with self._tx() as c:
+            row = c.execute("SELECT * FROM source_state WHERE source = ?",
+                            (source,)).fetchone()
+        return {f: (row[f] if row else None) for f in STATE_FIELDS}
+
+    def set_state(self, source: str, **fields) -> None:
+        unknown = set(fields) - set(STATE_FIELDS)
+        if unknown:
+            raise ValueError(f"Unbekannte Zustandsfelder: {sorted(unknown)}")
+        with self._tx() as c:
+            c.execute("INSERT OR IGNORE INTO source_state (source) VALUES (?)",
+                      (source,))
+            for name, value in fields.items():
+                c.execute(f"UPDATE source_state SET {name} = ? WHERE source = ?",
+                          (value, source))
+
+    # --- Probleme ---
+
+    def open_problem(self, source: str, kind: str, subject: str,
+                     detail: str, now: datetime) -> bool:
+        with self._tx() as c:
+            cur = c.execute(
+                "INSERT OR IGNORE INTO problems (source, kind, subject, since, "
+                "detail) VALUES (?, ?, ?, ?, ?)",
+                (source, kind, subject, now.isoformat(), detail))
+            if cur.rowcount:
+                return True
+            c.execute("UPDATE problems SET detail = ? WHERE source = ? "
+                      "AND kind = ? AND subject = ?",
+                      (detail, source, kind, subject))
+            return False
+
+    def close_problem(self, source: str, kind: str, subject: str) -> bool:
+        with self._tx() as c:
+            cur = c.execute("DELETE FROM problems WHERE source = ? "
+                            "AND kind = ? AND subject = ?",
+                            (source, kind, subject))
+            return cur.rowcount > 0
+
+    def problems(self, source: str | None = None) -> list[dict]:
+        query = ("SELECT source, kind, subject, since, detail, last_alert_at "
+                 "FROM problems")
+        params: tuple = ()
+        if source is not None:
+            query += " WHERE source = ?"
+            params = (source,)
+        with self._tx() as c:
+            rows = c.execute(query + " ORDER BY since, source, kind, subject",
+                             params).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_alerted(self, source: str, kind: str, subject: str,
+                     now: datetime) -> None:
+        with self._tx() as c:
+            c.execute("UPDATE problems SET last_alert_at = ? WHERE source = ? "
+                      "AND kind = ? AND subject = ?",
+                      (now.isoformat(), source, kind, subject))
+
+    # --- Aufräumen ---
+
+    def prune(self, now: datetime) -> tuple[int, int]:
+        with self._tx() as c:
+            runs = c.execute("DELETE FROM runs WHERE started_at < ?",
+                             ((now - RUN_RETENTION).isoformat(),)).rowcount
+            gone = c.execute(
+                "DELETE FROM listings WHERE status = 'gone' "
+                "AND gone_at < ?", ((now - GONE_RETENTION).isoformat(),)).rowcount
+        return runs, gone

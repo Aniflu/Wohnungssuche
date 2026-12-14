@@ -77,3 +77,9 @@ def test_refound_listing_takes_the_search_that_found_it(store):
     assert store.visible_listings()[0]["search_name"] == "B"
     store.upsert_listings([listing(search_name="A"), listing(search_name="B")], T2)
     assert store.visible_listings()[0]["search_name"] == "A"
+
+
+def test_visible_listings_order_is_deterministic_for_equal_timestamps(store):
+    store.upsert_listings([listing(id=f"kleinanzeigen-{n}") for n in ("c", "a", "b")], T0)
+    ids = [r["id"] for r in store.visible_listings()]
+    assert ids == ["kleinanzeigen-a", "kleinanzeigen-b", "kleinanzeigen-c"]
