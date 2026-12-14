@@ -166,14 +166,14 @@ Beispiel-Inhalt von `data/inberlinwohnen_config.json`:
 Hinweise:
 
 - Erwartet wird **eine** Suche. Das Portal liefert den gesamten Bestand (mehrere hundert Wohnungen, rund 55 Seiten) unabhängig von der Suche; mehrere Suchen laden die Seiten je Suche erneut.
-- Normale Läufe holen nur die ersten beiden Seiten (die neuesten Wohnungen). Ein **voller Lauf** über alle Seiten findet einmal pro Kalendertag statt, nach jedem Neustart des Sammlers und nach einer Änderung der Suche; danach gilt eine Wohnung als verschwunden, wenn sie in zwei vollständigen Durchgängen fehlt. Scheitert ein voller Lauf, kommt der nächste Versuch frühestens nach einer Stunde. Auch ein Lauf, bei dem der Bestand mittendrin schrumpft, gilt als unsicher und wird so wiederholt. Der Zustand dazu liegt im Arbeitsspeicher.
+- Normale Läufe holen nur die ersten beiden Seiten (die neuesten Wohnungen). Ein **voller Lauf** über alle Seiten findet einmal pro Kalendertag statt, nach jedem Neustart des Sammlers und nach einer Änderung der Suche; jeder erfolgreiche Lauf, normal oder voll, meldet die Anwesenheit über die Id-Liste des Portals (`present_ids`); der volle Lauf erneuert nur, welche Wohnungen zu den Filtern passen. Fehlt eine Wohnung in der Id-Liste, kann sie daher schon nach zwei aufeinanderfolgenden normalen Durchgängen als verschwunden gelten, ohne den täglichen vollen Lauf abzuwarten. Scheitert ein voller Lauf, kommt der nächste Versuch frühestens nach einer Stunde. Auch ein Lauf, bei dem der Bestand mittendrin schrumpft, gilt als unsicher und wird so wiederholt. Der Zustand dazu liegt im Arbeitsspeicher.
 - Die IDs lauten `inberlinwohnen-<id>`.
 
 ### Verschwundene Inserate und nächtliche Prüfung
 
 Nichts wird mehr aus der Datenbank gelöscht, nur weil es fehlt: verschwundene Inserate bekommen den Status `gone` (erscheinen nicht mehr im Dashboard, kommen aber zurück, sobald sie wieder gefunden werden) und werden 30 Tage später endgültig gelöscht. Im Zweifel bleiben Daten erhalten – in einem Lauf, der nicht `ok` war, wird nie etwas als verschwunden markiert.
 
-- **Gewobag, HOWOGE und inberlinwohnen** liefern bei jedem (bei inberlinwohnen: jedem vollen) Abruf den gesamten passenden Bestand. Fehlt ein Inserat in zwei aufeinanderfolgenden vollständigen Durchgängen (alle Suchen der Quelle `ok`), gilt es als verschwunden. Hat eine Quelle gar keine Suche mehr, werden ihre Inserate nach zwei Durchgängen als verschwunden markiert (umkehrbar).
+- **Gewobag, HOWOGE und inberlinwohnen** liefern bei jedem Abruf den gesamten passenden Bestand (bei inberlinwohnen über die Id-Liste des Portals, siehe oben). Fehlt ein Inserat in zwei aufeinanderfolgenden vollständigen Durchgängen (alle Suchen der Quelle `ok`), gilt es als verschwunden. Hat eine Quelle gar keine Suche mehr, werden ihre Inserate nach zwei Durchgängen als verschwunden markiert (umkehrbar).
 - **Kleinanzeigen** zeigt nur die erste Trefferseite, daher prüft der Sammler einmal pro Nacht (innerhalb der Nachtruhe, ab `housekeeping_hour`, Standard 2 Uhr, lokale Containerzeit) jedes aktive Inserat einzeln darauf, ob es gelöscht, deaktiviert oder abgelaufen ist. Vorher läuft eine **Kontrollprobe**: Bis zu drei Inserate, die in den letzten 3 Stunden aktiver Zeit noch in den Suchergebnissen standen, müssen als online erkannt werden – sonst wird nichts markiert (z. B. bei einer IP-Sperre) und die Quelle als gestört gemeldet. Wäre am Ende etwas zu markieren, wird die neueste Kontrollanzeige noch einmal geprüft; ist sie dann nicht mehr online, wird ebenfalls nichts markiert. Ergebnisse stehen in `data/crawler.log`.
 
 ### Gesundheit der Quellen (`/api/health`)
@@ -232,6 +232,7 @@ wohnungsmonitor/
 │   │   ├── filters.py        # Stichwort-Filter
 │   │   ├── presence.py       # Wann gilt ein Inserat als verschwunden?
 │   │   ├── health.py         # Störungen und /api/health-Bericht
+│   │   ├── matching.py       # match_key: gleiche Wohnung aus mehreren Quellen zusammenfassen
 │   │   ├── migrate.py        # einmalige Übernahme der alten JSON-Dateien
 │   │   └── sources/          # eine Datei je Quelle
 │   │       ├── kleinanzeigen.py
