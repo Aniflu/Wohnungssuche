@@ -1,0 +1,252 @@
+import random
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from collector.runner import TICK_SECONDS, Runner
+from collector.sources.base import FetchResult
+from conftest import listing
+
+DAY = datetime(2026, 12, 14, 12, 0)
+NIGHT_0300 = datetime(2026, 12, 15, 3, 0)
+
+
+class FakeClock:
+    def __init__(self, now):
+        self.now = now
+        self.sleeps = []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += timedelta(seconds=seconds)
+
+
+class StubConfig:
+    def __init__(self, cfgs, errors=None):
+        self.cfgs = cfgs
+        self.errors = errors or {}
+
+    def load(self, source):
+        return self.cfgs[source], self.errors.get(source)
+
+
+def cfg(searches=("s1",), **extra):
+    return {"searches": [{"name": n} for n in searches], **extra}
+
+
+def ok(*ids, source="howoge"):
+    return FetchResult([listing(id=i, source=source) for i in ids],
+                       len(ids), 200, True)
+
+
+def fake_source(name="howoge", mode="partial", results=None, alive=None):
+    queue = list(results or [])
+    calls = []
+
+    def fetch(search):
+        calls.append(search["name"])
+        item = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    mod = SimpleNamespace(NAME=name, INVENTORY_MODE=mode, fetch=fetch,
+                          calls=calls, alive_calls=[])
+    if alive is not None:
+        def check_alive(item):
+            mod.alive_calls.append(item["id"])
+            return alive
+        mod.check_alive = check_alive
+    return mod
+
+
+def make(store, clock, sources, cfgs, errors=None):
+    return Runner(store, {s.NAME: s for s in sources},
+                  StubConfig(cfgs, errors), now_fn=clock,
+                  sleep_fn=clock.sleep, rng=random.Random(0))
+
+
+def test_first_tick_fetches_and_schedules_next_run(store):
+    clock = FakeClock(DAY)
+    src = fake_source(results=[ok("howoge-1")])
+    make(store, clock, [src], {"howoge": cfg(check_interval_seconds=600)}).tick()
+    assert src.calls == ["s1"]
+    due = datetime.fromisoformat(store.get_state("howoge")["next_due_at"])
+    delta = (due - clock.now).total_seconds()
+    assert 600 * 0.7 <= delta <= 600 * 1.3
+    assert store.last_run("howoge", "s1")["outcome"] == "ok"
+    assert store.last_run("howoge", "s1")["new_count"] == 1
+
+
+def test_not_due_means_no_fetch(store):
+    clock = FakeClock(DAY)
+    store.set_state("howoge", next_due_at=(DAY + timedelta(minutes=2)).isoformat())
+    src = fake_source(results=[ok("howoge-1")])
+    make(store, clock, [src], {"howoge": cfg()}).tick()
+    assert src.calls == []
+
+
+def test_overdue_after_restart_fetches_immediately(store):
+    clock = FakeClock(DAY)
+    store.set_state("howoge", next_due_at=(DAY - timedelta(hours=2)).isoformat())
+    src = fake_source(results=[ok("howoge-1")])
+    make(store, clock, [src], {"howoge": cfg()}).tick()
+    assert src.calls == ["s1"]
+
+
+def test_far_future_next_due_is_treated_as_due(store):
+    clock = FakeClock(DAY)
+    store.set_state("howoge", next_due_at=(DAY + timedelta(days=3)).isoformat())
+    src = fake_source(results=[ok("howoge-1")])
+    make(store, clock, [src], {"howoge": cfg()}).tick()
+    assert src.calls == ["s1"]
+    due = datetime.fromisoformat(store.get_state("howoge")["next_due_at"])
+    assert due < DAY + timedelta(hours=1)
+
+
+def test_no_fetch_in_quiet_hours_and_fetch_resumes_at_six(store):
+    clock = FakeClock(datetime(2026, 12, 15, 1, 0))
+    src = fake_source(results=[ok("howoge-1")])
+    runner = make(store, clock, [src], {"howoge": cfg()})
+    runner.tick()
+    assert src.calls == []
+    clock.now = datetime(2026, 12, 15, 6, 0)
+    runner.tick()
+    assert src.calls == ["s1"]
+
+
+def test_restart_at_3am_runs_housekeeping_once_then_waits_for_6(store):
+    store.upsert_listings([listing(id="howoge-1", source="howoge")],
+                          NIGHT_0300 - timedelta(minutes=10))
+    clock = FakeClock(NIGHT_0300)
+    src = fake_source(results=[ok("howoge-1")], alive="alive")
+    runner = make(store, clock, [src], {"howoge": cfg()})
+    runner.tick()
+    assert src.alive_calls == ["howoge-1"]
+    assert store.get_state("howoge")["last_housekeeping_label"] == "2026-12-14"
+    clock.now = NIGHT_0300 + timedelta(minutes=1)
+    runner.tick()
+    assert src.alive_calls == ["howoge-1"]
+    assert src.calls == []
+    clock.now = datetime(2026, 12, 15, 6, 0)
+    runner.tick()
+    assert src.calls == ["s1"]
+
+
+def test_housekeeping_runs_once_per_night_even_if_unreliable(store):
+    # keine Kontrollanzeige -> unzuverlaessig, trotzdem nur ein Versuch
+    clock = FakeClock(NIGHT_0300)
+    src = fake_source(results=[ok("howoge-1")], alive="alive")
+    runner = make(store, clock, [src], {"howoge": cfg()})
+    runner.tick()
+    assert store.get_state("howoge")["last_housekeeping_label"] == "2026-12-14"
+    assert [p["kind"] for p in store.problems("howoge")] == ["housekeeping"]
+    store.upsert_listings([listing(id="howoge-1", source="howoge")], clock.now)
+    clock.now += timedelta(minutes=1)
+    runner.tick()
+    assert src.alive_calls == []
+
+
+def test_complete_source_gets_no_nightly_check(store):
+    store.upsert_listings([listing(id="gewobag-1", source="gewobag")],
+                          NIGHT_0300 - timedelta(minutes=10))
+    clock = FakeClock(NIGHT_0300)
+    src = fake_source("gewobag", "complete", [ok("gewobag-1", source="gewobag")],
+                      alive="alive")
+    make(store, clock, [src], {"gewobag": cfg()}).tick()
+    assert src.alive_calls == []
+    assert store.get_state("gewobag")["last_housekeeping_label"] is None
+
+
+def test_crashing_source_does_not_stop_the_others(store):
+    clock = FakeClock(DAY)
+    a = fake_source("kleinanzeigen", results=[RuntimeError("kaputt")])
+    b = fake_source("howoge", results=[ok("howoge-1")])
+    make(store, clock, [a, b], {"kleinanzeigen": cfg(), "howoge": cfg()}).tick()
+    assert b.calls == ["s1"]
+    run = store.last_run("kleinanzeigen", "s1")
+    assert run["outcome"] == "error"
+    assert "kaputt" in run["error"]
+
+
+def test_source_failing_outside_fetch_does_not_stop_the_others(store):
+    clock = FakeClock(DAY)
+    a = fake_source("kleinanzeigen", results=[ok("kleinanzeigen-1", source="kleinanzeigen")])
+    b = fake_source("howoge", results=[ok("howoge-1")])
+    runner = make(store, clock, [a, b], {"kleinanzeigen": cfg(), "howoge": cfg()})
+    runner.config_cache.cfgs["kleinanzeigen"] = {}  # settings() wirft KeyError
+    runner.tick()
+    assert b.calls == ["s1"]
+
+
+def test_failed_run_stores_no_listings(store):
+    clock = FakeClock(DAY)
+    suspect = FetchResult([listing(id="howoge-9", source="howoge")], 1, 200, False)
+    src = fake_source(results=[suspect])
+    make(store, clock, [src], {"howoge": cfg()}).tick()
+    assert store.active_listings("howoge") == []
+    run = store.last_run("howoge", "s1")
+    assert run["outcome"] == "suspect"
+    assert run["new_count"] == 0
+
+
+def test_invalid_config_keeps_collecting_and_opens_config_problem(store):
+    clock = FakeClock(DAY)
+    src = fake_source(results=[ok("howoge-1")])
+    make(store, clock, [src], {"howoge": cfg()}, {"howoge": "kaputt"}).tick()
+    assert src.calls == ["s1"]
+    problems = store.problems("howoge")
+    assert [p["kind"] for p in problems] == ["config"]
+    assert "kaputt" in problems[0]["detail"]
+
+
+def test_complete_source_expires_missing_listing_after_two_cycles(store):
+    clock = FakeClock(DAY)
+    store.upsert_listings([listing(id="gewobag-old", source="gewobag")],
+                          DAY - timedelta(days=1))
+    src = fake_source("gewobag", "complete",
+                      [ok("gewobag-1", source="gewobag")])
+    runner = make(store, clock, [src], {"gewobag": cfg()})
+    runner.tick()
+    assert [i["id"] for i in store.active_listings("gewobag")
+            if i["id"] == "gewobag-old"] == ["gewobag-old"]
+    clock.now += timedelta(hours=1)
+    runner.tick()
+    assert "gewobag-old" not in {i["id"] for i in store.active_listings("gewobag")}
+
+
+def test_pause_between_searches_is_2_to_6_seconds(store):
+    clock = FakeClock(DAY)
+    src = fake_source(results=[ok("howoge-1")])
+    make(store, clock, [src], {"howoge": cfg(("a", "b", "c"))}).tick()
+    assert src.calls == ["a", "b", "c"]
+    assert len(clock.sleeps) == 2
+    assert all(2 <= s <= 6 for s in clock.sleeps)
+
+
+def test_run_forever_survives_a_failing_tick(store):
+    clock = FakeClock(DAY)
+    runner = make(store, clock, [], {})
+    ticks = []
+
+    class Stop(Exception):
+        pass
+
+    def tick():
+        ticks.append(1)
+        if len(ticks) == 1:
+            raise RuntimeError("boom")
+
+    def sleep(seconds):
+        assert seconds == TICK_SECONDS
+        if len(ticks) == 2:
+            raise Stop
+    runner.tick = tick
+    runner.sleep_fn = sleep
+    with pytest.raises(Stop):
+        runner.run_forever()
+    assert len(ticks) == 2
