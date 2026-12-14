@@ -4,42 +4,88 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Wohnungsmonitor: an apartment-listing crawler (kleinanzeigen.de + gewobag.de + howoge.de) with a Flask web dashboard, meant to run as a single Docker container on a home server. No test suite, no build step, no linter configured.
+Wohnungsmonitor: an apartment-listing collector (kleinanzeigen.de + gewobag.de + howoge.de) with a Flask web dashboard, meant to run as a single Docker container on a home server. Tests: `python3 -m pytest -q` (no network, time and sleeping are injected). No build step, no linter configured.
+
+Design reference: `docs/superpowers/specs/2026-12-14-sammel-kern-design.md` (the "Sammel-Kern" design this layout implements) and the plan next to it under `docs/superpowers/plans/`.
 
 ## Architecture
 
-Three long-running Python processes started by `docker-entrypoint.sh` inside one container, communicating only through JSON files on a shared volume (`/data`, mounted from `./data` via `docker-compose.yml`) — there is no database and no in-process communication between them:
+Two long-running Python processes started by `docker-entrypoint.sh` inside one container, sharing one SQLite database on the volume (`/data`, mounted from `./data` via `docker-compose.yml`):
 
-- **`app/crawler.py`** — background loop (`run_crawler()`). Polls each configured kleinanzeigen/Gewobag search every `check_interval_seconds` (±30% jitter), diffs against `data/listings.json`, writes new/updated listings back. Pauses during "Nachtruhe" (22:00–06:00, hardcoded) and instead runs a once-nightly housekeeping pass at `housekeeping_hour` that checks every stored listing's URL and drops ones that are gone/deactivated (aborts the whole pass if >30% look gone at once, to avoid wiping everything out on a captcha/IP-block false signal).
-- **`app/gewobag.py`** — gewobag.de-specific fetch/parse/alive-check functions (`fetch_gewobag_search()`, `parse_gewobag_listings()`, `check_gewobag_alive()`), mirroring `crawler.py`'s kleinanzeigen-specific equivalents. Kept as a separate module so site-specific scraping logic stays isolated from the shared orchestration (config loading, merging, housekeeping loop, Nachtruhe) in `crawler.py`. Gewobag has its own config file (`data/gewobag_config.json`, loaded via `load_gewobag_config()`) and its own dashboard tab, but still shares `crawler.py`'s process, main loop and `listings.json` — see "Multi-source dispatch" below.
-- **`app/howoge_crawler.py`** — a **fully separate** background process/loop for howoge.de, not a source dispatched from `crawler.py` (deliberately different from how Gewobag was integrated — see "Two different multi-source patterns" below). Has its own config (`data/howoge_config.json`), its own listings file (`data/howoge_listings.json`), its own log (`data/howoge_crawler.log`), and shares zero code with `crawler.py`. Runs the same Nachtruhe/±30%-jitter shape as `crawler.py`, but re-derives it independently. Housekeeping is simpler here: HOWOGE's search endpoint always returns its *entire* current listing stock regardless of filters, so an unfiltered fetch each cycle is enough to diff against and drop stale entries — no separate nightly pass needed (same >30%-abort safety net as `crawler.py`, though).
-- **`app/dashboard.py`** — Flask app on `:5000`, serves `app/templates/index.html` and a small JSON API (`/api/listings`, `/api/stats`, `/api/config`, `/api/log`, `/api/mark_seen`, `/api/delete/<id>`) that reads/writes the `data/*.json` files. No auth — meant for local network only. `/api/listings` and `/api/stats` are source-agnostic with respect to kleinanzeigen/Gewobag (both already merged into one `listings.json` by `crawler.py`) but **do** know about HOWOGE specifically: they merge `listings.json` + `howoge_listings.json` (sorted by `found_at`, newest first, across both). `/api/delete/<id>` and `/api/mark_seen` route by the `howoge-` ID prefix to the right file. `/api/config` and `/api/log` take an optional `?source=` query param (`kleinanzeigen` (default), `gewobag`, or `howoge`) to target the matching config/log file — `CONFIG_FILES_BY_SOURCE` in `dashboard.py` maps it.
+- **Collector** (`cd /app/app && python -m collector`, package `app/collector/`) — polls all three sources, stores listings, tracks per-source health, runs the nightly presence check. Every source run happens inside its own `try/except` in `Runner.tick()`, so a failing source or an invalid config never stops the others or kills the process.
+- **Dashboard** (`app/dashboard.py`) — Flask app on `:5000`, serves `app/templates/index.html` and a small JSON API (`/api/listings`, `/api/stats`, `/api/mark_seen`, `/api/delete/<id>`, `/api/config`, `/api/log`, `/api/health`) as a thin layer over `Store`. No auth — meant for local network only. `/api/config` and `/api/log` take an optional `?source=` (`kleinanzeigen` (default), `gewobag`, `howoge`); `/api/config` POST validates and rejects invalid configs with HTTP 400; `/api/log?source=` filters the shared log by the `[source]` prefix.
 
-### Two different multi-source patterns — don't mix them up
+The entrypoint stops the whole container when either process dies, so Docker restarts both.
 
-This repo grew two sources (Gewobag, HOWOGE) added at different times via genuinely different architectures — know which one you're extending before copying a pattern:
-- **Gewobag** = own module (`app/gewobag.py`) *and* own config file (`data/gewobag_config.json`, own dashboard tab), but dispatched *inside* `crawler.py`'s existing process/loop/`listings.json`. `run_crawler()` loads both `config.json` (kleinanzeigen) and `gewobag_config.json` (Gewobag) each cycle and iterates both searches lists in the same loop/`listings.json`/housekeeping pass. No new container process, no new listings file.
-- **HOWOGE** = own module *and* own process (`app/howoge_crawler.py`), own `docker-entrypoint.sh` entry, own `data/howoge_*` files (config, listings, log), merged into the dashboard only at the `dashboard.py` API layer. A bug/crash in the HOWOGE crawler cannot take down kleinanzeigen/Gewobag crawling (or vice versa), at the cost of a third always-running process and the dashboard needing source-aware merge/routing logic.
+### Module map (`app/collector/`)
 
-If adding a fourth source, decide explicitly which pattern fits before writing code — see `docs/superpowers/specs/2026-07-24-howoge-crawler-design.md` for the reasoning behind picking the separate-process pattern for HOWOGE (short version: user preference for stronger isolation, decided during brainstorming).
+| File | Responsibility |
+|---|---|
+| `__main__.py` | logging setup (shared rotating `crawler.log`, 5 MB x 3), one-time legacy import, wiring, `Runner.run_forever()` |
+| `runner.py` | 30-second tick loop: per source load config, sync problems, decide due/quiet/housekeeping, run searches, schedule next run (interval +-30 %, 2–6 s pause between searches of one cycle) |
+| `store.py` | SQLite schema and every read/write (listings, runs, source state, problems); WAL mode, short transactions, busy timeout |
+| `config.py` | paths, default configs, validation, last-valid cache (`ConfigCache`), atomic write |
+| `clock.py` | pure time helpers: quiet hours, active minutes, night label, housekeeping due |
+| `filters.py` | keyword filters (see "Listing filters") |
+| `presence.py` | deciding what is gone: complete cycles and the nightly check with control probe |
+| `health.py` | problems lifecycle, `alert()` hook (log only), health report for `/api/health` |
+| `migrate.py` | one-time import of the legacy JSON files |
+| `sources/__init__.py` | `SOURCES` registry (name -> module) |
+| `sources/base.py` | `FetchResult` (`listings`, `raw_count`, `http_status`, `page_ok`, `error`; `outcome` is `ok`/`suspect`/`error`) |
+| `sources/kleinanzeigen.py`, `gewobag.py`, `howoge.py` | one source each |
 
-### Multi-source dispatch (`source` field)
+### Store: tables and states
 
-`config.json["searches"]` holds kleinanzeigen searches; `gewobag_config.json["searches"]` holds Gewobag ones — two separate files/dashboard tabs, `run_crawler()` loads both each cycle and iterates both lists into the same `listings.json` via `merge_listings()`. (A legacy per-search `"source": "gewobag"` field inside `config.json` is still honored by the search-loop dispatch for backward compat, but new Gewobag searches belong in `gewobag_config.json`.) Every listing dict carries a `"source"` value (`kleinanzeigen`/`gewobag`/`howoge`) regardless of which config file it came from — `run_housekeeping()`'s per-listing loop dispatches on *that* field to call `check_listing_alive()` or `check_gewobag_alive()`. Gewobag listing IDs are prefixed `gewobag-` (the detail-page URL slug, e.g. `gewobag-6011-31046-0409-0382`) so they can never collide with kleinanzeigen's plain numeric ad IDs in the single shared `listings.json`/`existing_ids` set used by `merge_listings()`.
+Database `data/wohnungsmonitor.db`.
+- `listings` — `id` is `kleinanzeigen-<adid>`, `gewobag-<slug>` or `howoge-<uid>`. `status` is `active` or `gone` (`gone_at`); `seen_at` NULL means "new" in the dashboard; `hidden_at` set means the user removed it (it never comes back, even if the source keeps delivering it); `missed_runs` counts consecutive complete cycles in which a "complete" source did not deliver it. Re-finding a listing only updates `last_seen_at` and changed fields, resets `missed_runs`, and turns `gone` back into `active` — `seen_at`/`hidden_at` are kept. Gone listings are deleted 30 days after `gone_at` (`Store.prune`), also hidden ones; that is the only deletion. There is no `max_listings_stored` any more.
+- `runs` — one row per search fetch: `outcome` (`ok`/`suspect`/`error`), `http_status`, `raw_count` (before own filters), `kept_count`, `new_count`, `error`. Rows older than 14 days are pruned.
+- `source_state` — per source `next_due_at` and `last_housekeeping_label` (the night label of the last nightly check), so schedules survive restarts.
+- `problems` — open faults, one row per `(source, kind, subject)`; a source is unhealthy while it has any row. Kinds: `fetch` (subject = search name), `config` (config file invalid), `housekeeping` (nightly check unreliable).
 
-Unlike kleinanzeigen.de, gewobag.de's search results are plain server-rendered HTML (WordPress) with no observed bot-protection — `parse_gewobag_listings()` scrapes `article.gw-offer` blocks directly, and pagination is followed via the actual `a.next.page-numbers` link found in each page's HTML (its path differs from page 1's, so it's not constructed manually) rather than a fixed pattern. `fetch_gewobag_search()` still issues a fresh `requests.get()` per page as a conservative default, even though no session-reuse issue has actually been observed there (see the kleinanzeigen note below for why that discipline matters once bot protection *is* present).
+### How a source plugs in
 
-`check_gewobag_alive()`'s "alive" signal is `class="angebot-image"` — that class only appears on a listing's own detail page (verified: absent from search-result pages, which instead use `angebot-title`/`angebot-slider` on the *card*, not the single-listing view). A removed/expired listing 404s directly (verified against a nonexistent slug) rather than redirecting, unlike kleinanzeigen's redirect-to-homepage behavior.
+A module in `app/collector/sources/` exposing:
+- `NAME` — source name, also the listing-ID prefix and the log prefix.
+- `INVENTORY_MODE` — `"complete"` (one successful fetch shows the whole matching stock: gewobag incl. pagination, howoge) or `"partial"` (only the first result page: kleinanzeigen).
+- `parse(text, search) -> (listings, raw_count, page_ok)` — pure, tested against fixtures in `tests/fixtures/`.
+- `fetch(search) -> FetchResult` — never raises; wraps the HTTP call and `parse`.
+- `check_alive(listing) -> "alive" | "gone" | "unknown"` — only for `partial` sources; used by the nightly check.
+- `PAGE_MARKER` idea: `page_ok` answers "does this response have the traits of a real result page?" so "source broken" is distinguishable from "genuinely nothing there". kleinanzeigen: `raw_count > 0`; gewobag: the rental search form (`PAGE_MARKER = "form.rental-form"`) is present, even with 0 hits; howoge: the response is JSON with the key `immoobjects`.
 
-Data files (`/data`, not in git):
-- `config.json` — kleinanzeigen searches + tuning knobs (`check_interval_seconds`, `max_listings_stored`, `housekeeping_hour`, ...), auto-created from `DEFAULT_CONFIG` in `crawler.py` on first run if missing.
-- `gewobag_config.json` — Gewobag searches only (`bezirke`, `zimmer_von`/`bis`, ...), auto-created from `DEFAULT_GEWOBAG_CONFIG` in `crawler.py` on first run if missing. No tuning knobs of its own — `check_interval_seconds`/`max_listings_stored`/`housekeeping_hour` still come from `config.json` since Gewobag shares `crawler.py`'s loop. `run_crawler()` calls `load_config()`/`load_gewobag_config()` unconditionally at the very top of its `while True` loop, *before* the Nachtruhe check — a container that starts/restarts during quiet hours must still create both files immediately rather than only once the active (non-quiet) branch eventually runs. (Bug once seen in practice: `gewobag_config.json` was only being created from the active branch, so a deploy during Nachtruhe left it missing and the dashboard's Gewobag tab looked empty until 06:00.)
-- `listings.json` — all known kleinanzeigen/Gewobag listings, capped at `max_listings_stored`, newest first.
-- `housekeeping_state.json` — last date housekeeping ran, so it only runs once/night.
-- `crawler.log` — plain log file, tailed by both `docker compose logs` and `/api/log`.
-- `howoge_config.json` — HOWOGE searches + `check_interval_seconds`, auto-created from `DEFAULT_CONFIG` in `howoge_crawler.py` on first run if missing. Separate schema from `config.json` (see below), no `max_listings_stored` (HOWOGE's whole stock is small enough not to need a cap).
-- `howoge_listings.json` — all known HOWOGE listings, IDs prefixed `howoge-<uid>`.
-- `howoge_crawler.log` — HOWOGE crawler's own log file, tailed via `docker compose logs` and `/api/log?source=howoge`.
+Then register it in `sources/__init__.py` and add its config filename/default to `config.py`. Runner, store and dashboard need no changes.
+
+### Presence: when is a listing "gone"
+
+Nothing is marked gone in a run that is not `ok`; when in doubt, keep data. Gone is reversible (re-finding makes it active again), which is why there is no percentage safety net any more.
+- **complete sources:** a cycle is complete if *all* configured searches of the source were `ok`. An active listing of the source missing from the union of two consecutive complete cycles becomes `gone` (`MISSED_RUNS_UNTIL_GONE = 2`). Consequence (deliberate, spec-mandated): a complete source with an *empty* search list has all its listings marked gone after two cycles; they come back if the listings are found again.
+- **partial source (kleinanzeigen):** once per night (inside Nachtruhe, at/after `housekeeping_hour`, once per night even if the attempt was unreliable) `presence.run_housekeeping()` checks every active listing via `check_alive()` (3 s pause between requests; `unknown` stays active). **Control probe:** first up to 3 listings with `last_seen_at` within the last 180 *active* minutes (`CONTROL_COUNT`, `CONTROL_MAX_ACTIVE_MINUTES`) are checked; if there are none or any does not look `alive`, the run is aborted, nothing is marked and a `housekeeping` problem is opened. **Repeat at the end:** if anything would be marked gone, the newest control listing is checked once more before `mark_gone`; if it no longer looks alive (a block that began mid-run), nothing is marked gone and the `housekeeping` problem is opened. The problem ends with the next reliable night run.
+
+### Health rules
+
+- `fetch` problem (per search): opens when the last `ok` run of that search is more than **30 active minutes** ago (Nachtruhe does not count; `FETCH_MAX_ACTIVE_MINUTES`) *and* at least **3** runs were attempted since (`FETCH_MIN_ATTEMPTS`); a single 500 therefore triggers nothing. Closes on the next `ok` run of that search or when the search disappears from the config.
+- `config` problem: opens when a config file is invalid (JSON, `searches` list, every search has a unique `name`, `check_interval_seconds` >= 60, `quiet_hours`, `housekeeping_hour`); the collector keeps working with the last valid version. Closes when the file reads valid again.
+- `housekeeping` problem: see control probe above.
+- Each problem closes only through its own success event — an `ok` fetch does not clear a config or housekeeping problem. `alert(text)` is an attach point that only logs (alert channel deliberately deferred); a problem is re-alerted every 24 h while open.
+- `GET /api/health` returns per source `healthy`, the open `problems` (`kind`, `subject`, `since`, `detail`) and per search `last_run_at`, `last_outcome`, `last_ok_at`, `last_raw_count`, `last_error`.
+
+### Scheduling and Nachtruhe
+
+The runner ticks every 30 s; due times live in `source_state`, so restarts do not lose them. A source is due when `next_due_at` is reached (or is missing, or lies more than 2 intervals in the future) and it is not in quiet hours. Quiet hours default to 22:00–06:00 per source (`quiet_hours` in the config). The nightly check is due when the hour is at or after `housekeeping_hour` measured inside the quiet window and the current night has not had it yet — a restart at 03:00 catches it up. `check_interval_seconds` and `housekeeping_hour` are read from each source's own config file (defaults: kleinanzeigen 300 / 2, howoge 300, gewobag 300).
+
+### Dashboard: one `Store` per request
+
+`dashboard.py` opens a `Store` (SQLite connection) per request in `flask.g` and closes it in the app-context teardown. **Do not reintroduce a single shared connection** — Flask's threaded server then raises `sqlite3.ProgrammingError` (objects created in a different thread).
+
+### Data files (`/data`, not in git)
+
+- `wohnungsmonitor.db` (+ `-wal`/`-shm`) — the SQLite database described above.
+- `config.json` — kleinanzeigen searches + `check_interval_seconds`, `housekeeping_hour`, optional `quiet_hours`; auto-created from `DEFAULT_CONFIGS` in `config.py` if missing. `max_listings_stored` and `user_agent` are ignored. A legacy search with `"source": "gewobag"` in this file is skipped with a warning (Gewobag uses its own file).
+- `gewobag_config.json` — Gewobag searches (`bezirke`, `zimmer_von`/`bis`, ...); auto-created if missing.
+- `howoge_config.json` — HOWOGE searches + `check_interval_seconds`; auto-created if missing.
+- `crawler.log` — shared rotating log (5 MB x 3) with the source in the prefix; tailed by `docker compose logs` and `/api/log`. `howoge_crawler.log` is no longer written.
+- `listings.json.migrated`, `howoge_listings.json.migrated` — leftovers of the one-time import: on first start with an empty database `migrate_legacy()` imports `listings.json`/`howoge_listings.json` (kleinanzeigen IDs get the `kleinanzeigen-` prefix; `is_new: false` becomes `seen_at = first_seen_at`) and renames the files. Unreadable files stay in place with an error in the log. `housekeeping_state.json` is obsolete.
+
+Config files are re-read at every due check, so edits apply on the next cycle without a restart; `data/*.json` writes are atomic (temp file + rename).
 
 ### Request pattern: no shared `requests.Session`
 
@@ -62,24 +108,24 @@ Both lists are compared after `_normalize()` (lowercase + `ä→ae`/`ö→oe`/`�
 
 If tightening these filters further, test against real stored data first (dump `title`+`description` from `data/listings.json` and check which entries would be newly excluded) — keyword filters are prone to false positives like "4-Zimmer-Wohnung ... WG geeignet" (a normal whole-apartment listing that merely mentions it'd suit a shared household) being wrongly caught by a bare `"wg"` match.
 
-## Config fields (`data/config.json`, per search)
+## Config fields (per search)
 
-See README.md's field table for the full list. Notable ones beyond kleinanzeigen's native URL params: `max_distance_km` and `exclude_keywords` are both client-side post-filters, not passed to kleinanzeigen's URL.
+See README.md's field table for the full list. Kleinanzeigen: besides its native URL params, `max_distance_km` and `exclude_keywords` are client-side post-filters, not passed to the URL.
 
-Gewobag searches (`"source": "gewobag"`) use a different, district-based field set instead: `bezirke` (list of Gewobag district slugs, taken straight from their site's own filter URL, e.g. `pankow`, `pankow-prenzlauer-berg`, `friedrichshain-kreuzberg-friedrichshain`), `zimmer_von`/`zimmer_bis`, `gesamtmiete_von`/`gesamtmiete_bis`, `gesamtflaeche_von`/`gesamtflaeche_bis`, `objekttyp` (default `["wohnung"]`). `max_distance_km` doesn't apply (Gewobag has no radius concept, only districts); `exclude_keywords` still works if set, but defaults to `[]` since Gewobag's own "Wohnung" category is curated and doesn't mix in WG-Zimmer/Zwischenmiete the way kleinanzeigen's does.
+Gewobag searches use a district-based field set: `bezirke` (list of Gewobag district slugs, taken straight from their site's own filter URL, e.g. `pankow`, `pankow-prenzlauer-berg`, `friedrichshain-kreuzberg-friedrichshain`), `zimmer_von`/`zimmer_bis`, `gesamtmiete_von`/`gesamtmiete_bis`, `gesamtflaeche_von`/`gesamtflaeche_bis`, `objekttyp` (default `["wohnung"]`). `max_distance_km` doesn't apply (no radius concept); `exclude_keywords` still works if set, but defaults to `[]` since Gewobag's own "Wohnung" category is curated.
 
-There is no config-editing UI beyond the dashboard's raw JSON textarea (`/api/config`, no schema validation) — adding a Gewobag search means pasting a new entry into that textarea (or editing `data/config.json` directly on the server) and restarting.
+HOWOGE searches: `kiez` (list of Berlin Bezirk names, passed to HOWOGE's API server-side), `wbs` (`"ja"`/`"nein"`, server-side too), `min_rooms`/`max_rooms` (client-side post-filter — HOWOGE's API only accepts a single exact room count). HOWOGE's search always returns its entire current stock, so one filtered fetch per search is already the complete inventory.
 
-HOWOGE has its own separate config file (`data/howoge_config.json`, not `config.json`) with a third field set: `kiez` (list of Berlin Bezirk names, passed to HOWOGE's API server-side), `wbs` (`"ja"`/`"nein"`, passed server-side too), `min_rooms`/`max_rooms` (client-side post-filter — HOWOGE's own API only accepts a single exact room count, not a range, so `howoge_crawler.py` fetches unfiltered on rooms and filters locally). The dashboard's config screen has a second textarea for this file (`/api/config?source=howoge`), next to the kleinanzeigen/Gewobag one.
+The dashboard's config screen has a textarea per file (`/api/config?source=...`); saves are validated server-side (HTTP 400 with a German message on error).
 
 ## Commands
 
-No build/lint/test tooling exists in this repo — verify changes with `python3 -m py_compile app/*.py` and manual runs.
-
 ```bash
-# Local dev run (needs DATA_DIR env var or it defaults to /data, which likely isn't writable locally)
-DATA_DIR=./data python3 app/crawler.py
-DATA_DIR=./data python3 app/howoge_crawler.py
+python3 -m pytest -q                       # full suite, from the repo root (pytest.ini sets pythonpath = app)
+python3 -m py_compile app/dashboard.py app/collector/*.py app/collector/sources/*.py
+
+# Local dev run (DATA_DIR defaults to /data, which likely isn't writable locally)
+cd app && DATA_DIR=../data python3 -m collector
 DATA_DIR=./data python3 app/dashboard.py
 
 # Docker (see README.md for the full command list)
@@ -99,4 +145,18 @@ ssh homeserver 'cd /opt/wohnungsmonitor-docker && git pull && docker compose up 
 
 There's also an inactive/legacy `wohnungsmonitor-crawler`/`wohnungsmonitor-dashboard` systemd setup at `/home/robs/wohnungsmonitor` on the server — not the live deployment, ignore it unless told otherwise.
 
-Because of the Nachtruhe window (22:00–06:00), a container restart during quiet hours does **not** trigger an immediate crawl — it just re-enters the sleep-until-06:00 branch. This applies independently to both `crawler.py` and `howoge_crawler.py` (separate processes, separate Nachtruhe checks). To force a one-off fetch outside the normal schedule, call the relevant module's functions directly inside the running container (`docker exec wohnungsmonitor python3 -c "..."`, importing from `/app/app` — `import crawler` or `import howoge_crawler`) rather than restarting.
+Because of the Nachtruhe window (22:00–06:00 by default), a container restart during quiet hours does **not** trigger an immediate fetch — the collector just waits for the end of the quiet window (the nightly check of kleinanzeigen is caught up if due). This applies to all three sources, which share the one collector process. To force a one-off fetch outside the normal schedule, run a cycle directly inside the running container instead of restarting (`run_cycle` writes to the database; `fetch()` alone only returns a result):
+
+```bash
+docker exec wohnungsmonitor sh -c 'cd /app/app && python3 -c "
+from collector.config import DATA_DIR, DB_FILE, ConfigCache, settings
+from collector.runner import Runner
+from collector.sources import SOURCES
+from collector.store import Store
+cache = ConfigCache(DATA_DIR)
+cfg, _ = cache.load(\"howoge\")
+Runner(Store(DB_FILE), SOURCES, cache).run_cycle(\"howoge\", settings(cfg))
+"'
+```
+
+After a deploy, check `curl -s localhost:5000/api/health` — each source should be `healthy: true` after its first cycle.

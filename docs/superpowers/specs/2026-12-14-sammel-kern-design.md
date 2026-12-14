@@ -182,6 +182,12 @@ Einheitliche Schnittstelle, die der Kern aufruft:
     wird **nichts** markiert und die Störung `housekeeping` gesetzt
     („Aufräumen unklar“); sie endet mit dem nächsten verlässlichen Nachtlauf.
     Die 30-%-Grenze entfällt. *(Meine Festlegung.)*
+    **Wiederholungsprüfung am Ende** *(während der Umsetzung ergänzt)*: Wäre
+    am Ende des Laufs etwas als `gone` zu markieren, wird die neueste
+    Kontrollanzeige vor dem Markieren noch einmal geprüft. Meldet sie nicht
+    mehr `alive`, wird **nichts** markiert und die Störung `housekeeping`
+    gesetzt – so schützt die Probe auch vor einer Sperre, die erst mitten im
+    Lauf beginnt.
     Inserate einer entfernten kleinanzeigen-Suche bleiben aktiv, bis die
     Nachtprüfung sie als `gone` meldet (wie heute).
 

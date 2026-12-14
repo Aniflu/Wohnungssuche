@@ -1,6 +1,6 @@
 # 🏠 Wohnungsmonitor
 
-Wohnungs-Crawler (Ebay Kleinanzeigen + Gewobag + HOWOGE) mit Web-Dashboard für den Heimserver.  
+Wohnungs-Sammler (Ebay Kleinanzeigen + Gewobag + HOWOGE) mit Web-Dashboard für den Heimserver.  
 Läuft als Docker-Container, Dashboard erreichbar im lokalen Netzwerk.
 
 ## Voraussetzungen
@@ -42,17 +42,11 @@ Beim ersten Start wird automatisch `data/config.json` erstellt:
     }
   ],
   "check_interval_seconds": 300,
-  "max_listings_stored": 500,
-  "user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0",
   "housekeeping_hour": 2
 }
 ```
 
-Nach Änderungen an `data/config.json` den Container neu starten:
-
-```bash
-docker compose restart
-```
+Änderungen an den Config-Dateien (auch über das Dashboard) werden beim nächsten Durchlauf übernommen – ein Neustart ist nicht nötig. Eine ungültige Config wird abgelehnt (Dashboard) bzw. ignoriert: der Sammler arbeitet mit der letzten gültigen Fassung weiter und meldet die Quelle als gestört (siehe `/api/health`). `max_listings_stored` und `user_agent` werden nicht mehr ausgewertet.
 
 ### Feldbeschreibung
 
@@ -67,17 +61,17 @@ docker compose restart
 | `max_distance_km` | int | Post-Filter: nur Inserate ≤ X km (aus dem Location-Text extrahiert) |
 | `exclude_keywords` | string[] | Post-Filter: Inserate mit einem dieser Begriffe (Titel **und** Beschreibung, Groß-/Kleinschreibung und Umlaut-Schreibweise egal) werden verworfen. Default: `wg-zimmer`, `wg zimmer`, `in wg`, `private room`, `privatzimmer`, `zwischenmiete`, `untermiete`, `befristet`, `befristung`, `nachmiete`, `auf zeit`, `zeitmiete`, `zwischenmieter`, `temporär`, `temporaer`, `sublease`, `sublet`, ` months`, `eine woche`, ` a week`, `möbliert`, `moebliert`, `furnished` – Kleinanzeigens Zimmer-/Tausch-Filter schließt WG-Zimmer und Zwischenmiete/Untermiete nicht zuverlässig aus, da sie zur selben Kategorie zählen und die Zimmerzahl der Gesamtwohnung angeben. Leere Liste `[]` deaktiviert den Filter. |
 | `exclude_title_keywords` | string[] | Post-Filter nur gegen den **Titel**: verwirft Gesuche (jemand sucht eine Wohnung), die Kleinanzeigen unzuverlässig zwischen die Angebote mischt. Default: `gesuch`, `gesucht`, `suche `, `suchen `, `sucht `. Bewusst nicht gegen die Beschreibung, weil „Sie suchen …" dort häufiger Werbetext ist. Leere Liste `[]` deaktiviert den Filter. |
-| `source` | string | Legacy-Feld, nur für ältere Configs relevant: `"gewobag"` innerhalb von `config.json` wurde früher genutzt, um eine Suche an die Gewobag-Logik statt Kleinanzeigen zu schicken. Neue Gewobag-Suchen gehören in `data/gewobag_config.json` (siehe unten) und brauchen dieses Feld nicht mehr. |
+| `source` | string | Legacy-Feld: Suchen mit `"source": "gewobag"` in `config.json` werden übersprungen (Warnung im Log). Gewobag-Suchen gehören in `data/gewobag_config.json` (siehe unten). |
 
 **`postal_code` + `location_id` ermitteln:** Auf kleinanzeigen.de → Wohnungen mieten → Ort/PLZ eingeben → Filter setzen. Aus der Browser-URL `c{category_id}l{location_id}r{radius_km}` ablesen (z.B. `c203l3491r5`).
 
 Ältere Konfigurationen mit `city_id` + `min_price`/`max_price`/`keywords` werden weiterhin unterstützt (Fallback), liefern aber ohne `location_id` oft ungenaue Ergebnisse.
 
-Der Crawler pausiert außerdem automatisch zwischen 22:00 und 06:00 Uhr (Nachtruhe) und variiert das Check-Intervall um ±30 %, um kein festes Abfragemuster zu erzeugen.
+Der Sammler pausiert außerdem automatisch zwischen 22:00 und 06:00 Uhr (Nachtruhe) und variiert das Check-Intervall um ±30 %, um kein festes Abfragemuster zu erzeugen.
 
 ### Gewobag konfigurieren
 
-Gewobag hat eine eigene Konfigurationsdatei, `data/gewobag_config.json` (analog zu HOWOGE, siehe unten), und einen eigenen Tab im Dashboard-Konfigurationsbereich. Sie wird beim ersten Start automatisch mit einem Beispiel-Suchauftrag angelegt und läuft weiterhin im selben Crawler-Prozess wie Kleinanzeigen (teilt sich `check_interval_seconds`, `max_listings_stored` und `housekeeping_hour` mit `config.json`).
+Gewobag hat eine eigene Konfigurationsdatei, `data/gewobag_config.json` (analog zu HOWOGE, siehe unten), und einen eigenen Tab im Dashboard-Konfigurationsbereich. Sie wird beim ersten Start automatisch mit einem Beispiel-Suchauftrag angelegt und läuft im selben Sammler-Prozess wie die anderen Quellen. Optional gelten `check_interval_seconds` (Standard 300) und `quiet_hours` (Standard `[22, 6]`) auch hier.
 
 Feld-Set pro Suche (bezirksbasiert statt radius-basiert wie bei Kleinanzeigen):
 
@@ -110,11 +104,9 @@ Beispiel-Inhalt von `data/gewobag_config.json` (über den "GEWOBAG"-Tab im Dashb
 }
 ```
 
-Danach wie gewohnt `docker compose restart` (oder den Container neu starten), damit der Crawler die geänderte Config einliest.
-
 ### HOWOGE konfigurieren
 
-HOWOGE läuft als eigenständiger dritter Prozess (`app/howoge_crawler.py`, unabhängig von Kleinanzeigen/Gewobag) mit eigener Config-Datei `data/howoge_config.json`, eigenem "HOWOGE"-Tab im Dashboard und eigenem `check_interval_seconds` (unabhängig von `config.json`, da eigener Loop).
+HOWOGE hat eine eigene Config-Datei `data/howoge_config.json`, einen eigenen "HOWOGE"-Tab im Dashboard und ein eigenes `check_interval_seconds` (unabhängig von `config.json`). Alle drei Quellen laufen im selben Sammler-Prozess, ein Fehler in einer Quelle stoppt die anderen nicht.
 
 | Feld | Typ | Beschreibung |
 |---|---|---|
@@ -140,20 +132,26 @@ Beispiel-Inhalt von `data/howoge_config.json`:
 }
 ```
 
-HOWOGEs Housekeeping läuft anders als bei Kleinanzeigen/Gewobag: statt einer nächtlichen Einzelprüfung wird bei jedem Zyklus der komplette aktuelle Bestand ungefiltert abgerufen und damit abgeglichen, welche gespeicherten Anzeigen nicht mehr enthalten sind (kein separater Nachtlauf nötig). Auch hier bricht ein Abgleich ohne Löschung ab, wenn ungewöhnlich viele Anzeigen auf einmal fehlen.
+### Verschwundene Inserate und nächtliche Prüfung
 
-### Housekeeping (nächtliche Aufräum-Prüfung)
+Nichts wird mehr aus der Datenbank gelöscht, nur weil es fehlt: verschwundene Inserate bekommen den Status `gone` (erscheinen nicht mehr im Dashboard, kommen aber zurück, sobald sie wieder gefunden werden) und werden 30 Tage später endgültig gelöscht. Im Zweifel bleiben Daten erhalten – in einem Lauf, der nicht `ok` war, wird nie etwas als verschwunden markiert.
 
-Gilt für Kleinanzeigen und Gewobag (beide teilen sich `crawler.py`s Prozess). Einmal
-pro Nacht, zur in `housekeeping_hour` konfigurierten Stunde (Standard: 2 Uhr,
-lokale Containerzeit), prüft der Crawler innerhalb der Nachtruhe jede gespeicherte
-Anzeige einzeln darauf, ob sie auf kleinanzeigen.de bzw. gewobag.de inzwischen
-gelöscht, deaktiviert oder abgelaufen ist, und entfernt betroffene Einträge endgültig
-aus `data/listings.json`. `housekeeping_hour` muss innerhalb des Nachtruhe-Fensters
-(22–6 Uhr) liegen, sonst wird der Wert ignoriert (Warnung im Log). Ergebnisse
-(entfernte Anzeigen, evtl. Abbruch bei ungewöhnlich vielen Treffern – z. B. bei
-einer IP-Sperre) stehen in `data/crawler.log`. (HOWOGEs Housekeeping läuft anders,
-siehe Abschnitt "HOWOGE konfigurieren" oben.)
+- **Gewobag und HOWOGE** liefern bei jedem Abruf den gesamten passenden Bestand. Fehlt ein Inserat in zwei aufeinanderfolgenden vollständigen Durchgängen (alle Suchen der Quelle `ok`), gilt es als verschwunden. Hat eine Quelle gar keine Suche mehr, werden ihre Inserate nach zwei Durchgängen als verschwunden markiert (umkehrbar).
+- **Kleinanzeigen** zeigt nur die erste Trefferseite, daher prüft der Sammler einmal pro Nacht (innerhalb der Nachtruhe, ab `housekeeping_hour`, Standard 2 Uhr, lokale Containerzeit) jedes aktive Inserat einzeln darauf, ob es gelöscht, deaktiviert oder abgelaufen ist. Vorher läuft eine **Kontrollprobe**: Bis zu drei Inserate, die in den letzten 3 Stunden aktiver Zeit noch in den Suchergebnissen standen, müssen als online erkannt werden – sonst wird nichts markiert (z. B. bei einer IP-Sperre) und die Quelle als gestört gemeldet. Wäre am Ende etwas zu markieren, wird die neueste Kontrollanzeige noch einmal geprüft; ist sie dann nicht mehr online, wird ebenfalls nichts markiert. Ergebnisse stehen in `data/crawler.log`.
+
+### Gesundheit der Quellen (`/api/health`)
+
+```bash
+curl -s http://<server-ip>:5000/api/health
+```
+
+Je Quelle (`kleinanzeigen`, `gewobag`, `howoge`) liefert die Antwort:
+
+- `healthy` – `true`, solange keine Störung offen ist.
+- `problems` – offene Störungen mit `kind` (`fetch`: eine Suche liefert seit über 30 Minuten aktiver Zeit und mindestens 3 Versuchen keinen gültigen Abruf; `config`: die Config-Datei ist ungültig; `housekeeping`: die nächtliche Prüfung war unklar), `subject` (Suchname bei `fetch`), `since` und `detail` (Klartext).
+- `searches` – je Suche `last_run_at`, `last_outcome` (`ok`, `suspect` = HTTP 200 ohne erkennbare Trefferseite, `error`), `last_ok_at`, `last_raw_count` (Rohtreffer vor den eigenen Filtern) und `last_error`.
+
+Eine Störung endet nur durch ihr eigenes Erfolgsereignis (nächster `ok`-Abruf der Suche, wieder gültige Config, nächster verlässlicher Nachtlauf). Das Entstehen und Ende einer Störung steht auch im Log.
 
 ## Updates einspielen
 
@@ -173,7 +171,7 @@ docker compose ps
 # Live-Logs
 docker compose logs -f
 
-# Nur Crawler-Output
+# Nur Sammler-Output
 docker compose logs -f | grep -v "werkzeug"
 
 # Container stoppen
@@ -188,23 +186,40 @@ docker compose up -d --build --force-recreate
 ```
 wohnungsmonitor/
 ├── app/
-│   ├── crawler.py        # Kleinanzeigen-Crawler-Logik + Gewobag-Dispatch
-│   ├── gewobag.py        # Gewobag-spezifische Fetch-/Parse-/Alive-Check-Logik
-│   ├── dashboard.py      # Flask Web-Server
+│   ├── collector/            # Sammler-Prozess (python -m collector)
+│   │   ├── __main__.py       # Start: Logging, Übernahme alter Daten, Schleife
+│   │   ├── runner.py         # 30-Sekunden-Takt: was ist fällig?
+│   │   ├── store.py          # SQLite: Inserate, Läufe, Zustand, Störungen
+│   │   ├── config.py         # Config-Dateien: Standardwerte, Prüfung, atomares Schreiben
+│   │   ├── clock.py          # Nachtruhe, aktive Minuten, Nachtprüfung
+│   │   ├── filters.py        # Stichwort-Filter
+│   │   ├── presence.py       # Wann gilt ein Inserat als verschwunden?
+│   │   ├── health.py         # Störungen und /api/health-Bericht
+│   │   ├── migrate.py        # einmalige Übernahme der alten JSON-Dateien
+│   │   └── sources/          # eine Datei je Quelle
+│   │       ├── kleinanzeigen.py
+│   │       ├── gewobag.py
+│   │       └── howoge.py
+│   ├── dashboard.py          # Flask Web-Server (API über den Store)
 │   └── templates/
-│       └── index.html    # Dashboard UI (Mobile + Desktop)
-├── data/                 # Laufzeit-Daten (nicht im Git)
+│       └── index.html        # Dashboard UI (Mobile + Desktop)
+├── tests/                    # pytest, ohne Netzwerk (python3 -m pytest -q)
+├── data/                     # Laufzeit-Daten (nicht im Git)
+│   ├── wohnungsmonitor.db        # SQLite-Datenbank (Inserate, Läufe, Störungen)
 │   ├── config.json               # Kleinanzeigen-Konfiguration
 │   ├── gewobag_config.json       # Gewobag-Konfiguration
-│   ├── listings.json             # Gefundene Kleinanzeigen-/Gewobag-Inserate
-│   ├── housekeeping_state.json   # Merkt sich den letzten Housekeeping-Lauf
-│   └── crawler.log               # Log-Datei
+│   ├── howoge_config.json        # HOWOGE-Konfiguration
+│   ├── crawler.log               # gemeinsames Log aller Quellen (rotierend)
+│   └── *.json.migrated           # Reste der einmaligen Übernahme alter Daten (listings.json, howoge_listings.json)
 ├── Dockerfile
 ├── docker-compose.yml
 ├── docker-entrypoint.sh
 ├── requirements.txt
+├── requirements-dev.txt
 └── README.md
 ```
+
+Beim ersten Start mit leerer Datenbank übernimmt der Sammler vorhandene `listings.json` und `howoge_listings.json` und benennt sie in `*.migrated` um.
 
 ## Port ändern
 
