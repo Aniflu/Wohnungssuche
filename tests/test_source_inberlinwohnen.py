@@ -135,3 +135,30 @@ def test_page_ok_cases():
 def test_parse_page_never_raises_on_garbage_snapshots():
     text = '<div wire:snapshot="kein json"></div><div wire:snapshot="{&quot;data&quot;: 5}"></div>' + page([1], [item(1)])
     assert len(ibw.parse_page(text, SEARCH).listings) == 1
+
+
+def test_number_reads_german_and_dot_decimal_text():
+    n = ibw._number
+    assert n("1.221,97") == 1221.97 and n("2,5") == 2.5 and n("1.221") == 1221.0
+    assert n("3.5") == 3.5 and n("1465.17") == 1465.17 and n(4) == 4.0
+    assert n("nan") is None and n("inf") is None and n("-inf") is None
+    assert n(float("nan")) is None and n("abc") is None and n(True) is None
+
+
+def test_dot_decimal_strings_filter_correctly():
+    items = [item(1, rooms="3.5"), item(2, rooms="2.5")]
+    assert ids({"zimmer_von": 3, "zimmer_bis": 4}, *items) == ["inberlinwohnen-1"]
+    assert ids({"gesamtmiete_bis": 1500}, item(3, rentGross="1465.17")) == ["inberlinwohnen-3"]
+    assert ids({"gesamtmiete_bis": 1400}, item(3, rentGross="1465.17")) == []
+
+
+def test_non_finite_numbers_count_as_unreadable():
+    (l,) = ibw.parse_page(page([1], [item(1, rentGross="inf")]), SEARCH).listings
+    assert l["price"] == "1.221,97 € kalt"
+    assert ids({"gesamtmiete_bis": 100}, item(2, rentGross="nan")) == ["inberlinwohnen-2"]
+    assert ids({"zimmer_von": 3}, item(3, rooms="inf")) == ["inberlinwohnen-3"]
+
+
+def test_unreadable_flat_warning_names_the_flat(caplog):
+    ibw.parse_page(page([1], [item(None, title="Titel X", deeplink=None)]), SEARCH)
+    assert "Titel X" in caplog.text

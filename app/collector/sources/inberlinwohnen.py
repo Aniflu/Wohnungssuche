@@ -9,6 +9,7 @@ einen Listen-Snapshot mit `itemIds` (alle IDs des Bestands) und `itemsPerPage`."
 import html
 import json
 import logging
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -55,18 +56,26 @@ def _snapshot_data(raw: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+_THOUSANDS_RE = re.compile(r"\d{1,3}(\.\d{3})+")
+
+
 def _number(value) -> float | None:
-    """Zahl oder deutscher Text ("1.221,97", "2,5") als float, sonst None."""
+    """Zahl oder Text als float, sonst None. Text ist deutsch ("1.221,97",
+    "2,5", "1.221"), sonst Punkt-Dezimal ("3.5"). nan/inf gelten als unlesbar."""
     if isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
-        return float(value)
     if isinstance(value, str):
-        try:
-            return float(value.strip().replace(".", "").replace(",", "."))
-        except ValueError:
-            return None
-    return None
+        text = value.strip()
+        if "," in text or _THOUSANDS_RE.fullmatch(text):
+            text = text.replace(".", "").replace(",", ".")
+        value = text
+    elif not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _text(value) -> str:
@@ -184,7 +193,8 @@ def parse_page(text: str, search: dict) -> Page:
                 page.raw_count += 1
                 link = it.get("deeplink")
                 if it.get("id") is None or not isinstance(link, str) or not link.strip():
-                    log.warning(f"[{NAME}] Wohnung ohne ID oder Link übersprungen: {it.get('id')!r}")
+                    log.warning(f"[{NAME}] Wohnung ohne ID oder Link übersprungen: "
+                                f"id={it.get('id')!r} objectId={it.get('objectId')!r} title={it.get('title')!r}")
                     continue
                 page.readable += 1
                 candidates.append(it)
