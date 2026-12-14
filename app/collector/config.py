@@ -1,4 +1,4 @@
-"""Konfiguration der drei Quellen: Validierung, letzte gültige Fassung, atomares Schreiben."""
+"""Konfiguration der vier Quellen: Validierung, letzte gültige Fassung, atomares Schreiben."""
 import copy
 import json
 import logging
@@ -15,6 +15,7 @@ CONFIG_FILENAMES = {
     "kleinanzeigen": "config.json",
     "gewobag": "gewobag_config.json",
     "howoge": "howoge_config.json",
+    "inberlinwohnen": "inberlinwohnen_config.json",
 }
 
 DEFAULT_CONFIGS: dict[str, dict] = {
@@ -57,6 +58,17 @@ DEFAULT_CONFIGS: dict[str, dict] = {
                 "kiez": ["Friedrichshain-Kreuzberg", "Mitte", "Pankow"],
                 "min_rooms": 3,
                 "max_rooms": 6,
+                "wbs": "nein",
+            }
+        ],
+        "check_interval_seconds": 300,
+    },
+    "inberlinwohnen": {
+        "searches": [
+            {
+                "name": "Landeseigene – ab 3 Zimmer",
+                "bezirke": ["Friedrichshain-Kreuzberg", "Mitte", "Pankow"],
+                "zimmer_von": 3,
                 "wbs": "nein",
             }
         ],

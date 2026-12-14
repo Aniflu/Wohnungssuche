@@ -150,16 +150,22 @@ def test_log_limited_to_last_200_and_missing_file(tmp_path, client):
     assert len(data) == 200 and data[0] == "z249" and data[-1] == "z50"
 
 
-def test_health_lists_all_three_sources(tmp_path, client):
+def test_health_lists_all_sources(tmp_path, client):
     (tmp_path / "gewobag_config.json").write_text(json.dumps({"searches": [
         {"name": "G1"}, {"name": "alt", "source": "gewobag"}]}))
     data = client.get("/api/health").get_json()
-    assert set(data) == {"kleinanzeigen", "gewobag", "howoge"}
+    assert set(data) == {"kleinanzeigen", "gewobag", "howoge", "inberlinwohnen"}
     # Namen kommen aus settings(): Altlast-Suche mit source=gewobag fehlt
     assert [s["name"] for s in data["gewobag"]["searches"]] == ["G1"]
     for source in data:
         assert data[source]["healthy"] is True
         assert data[source]["searches"]
+
+
+def test_index_has_inberlinwohnen_config_box(client):
+    html = client.get("/").get_data(as_text=True)
+    assert "config-json-inberlinwohnen" in html
+    assert "saveConfig('inberlinwohnen')" in html
 
 
 def test_routes_work_under_a_real_threaded_server(tmp_path):
@@ -182,7 +188,7 @@ def test_routes_work_under_a_real_threaded_server(tmp_path):
     try:
         assert call("/api/stats")["total"] == 2
         assert len(call("/api/listings")) == 2
-        assert set(call("/api/health")) == {"kleinanzeigen", "gewobag", "howoge"}
+        assert set(call("/api/health")) == {"kleinanzeigen", "gewobag", "howoge", "inberlinwohnen"}
         assert call("/api/mark_seen", "POST") == {"ok": True}
         assert call("/api/stats")["new"] == 0
         assert call("/api/delete/kleinanzeigen-1", "DELETE") == {"ok": True}

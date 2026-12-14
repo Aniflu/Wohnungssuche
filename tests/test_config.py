@@ -11,6 +11,7 @@ LIVE_CONFIGS = {
     "kleinanzeigen": {"check_interval_seconds": 300, "housekeeping_hour": 2, "max_listings_stored": 500, "searches": [{"category_id": "203", "keywords": "", "location_id": "3491", "max_distance_km": 3, "max_rooms": 5, "min_rooms": 3, "name": "Prenzlauer Berg 10437 – 3-5 Zimmer, 5km, keine Tausch", "no_swap": True, "postal_code": "10437", "radius_km": 5}], "user_agent": "Mozilla/5.0"},
     "gewobag": {"searches": [{"name": "Gewobag – Friedrichshain/Pankow", "bezirke": ["friedrichshain-kreuzberg-friedrichshain", "pankow", "pankow-prenzlauer-berg", "pankow-rosenthal", "pankow-weissensee"], "zimmer_von": 3}]},
     "howoge": {"searches": [{"name": "Berlin – 3 Zimmer", "kiez": ["Friedrichshain-Kreuzberg", "Mitte", "Pankow"], "min_rooms": 3, "max_rooms": 6, "wbs": "nein"}], "check_interval_seconds": 300},
+    "inberlinwohnen": {"searches": [{"name": "Landeseigene – ab 3 Zimmer", "bezirke": ["Friedrichshain-Kreuzberg", "Mitte", "Pankow"], "zimmer_von": 3, "wbs": "nein"}], "check_interval_seconds": 300},
 }
 
 
@@ -22,6 +23,14 @@ def test_valid_live_configs_pass(source):
 @pytest.mark.parametrize("source", CONFIG_FILENAMES)
 def test_default_configs_are_valid(source):
     assert validate_config(DEFAULT_CONFIGS[source]) is None
+
+
+def test_inberlinwohnen_default_config():
+    cfg = DEFAULT_CONFIGS["inberlinwohnen"]
+    assert cfg == {"searches": [{"name": "Landeseigene – ab 3 Zimmer",
+                                 "bezirke": ["Friedrichshain-Kreuzberg", "Mitte", "Pankow"],
+                                 "zimmer_von": 3, "wbs": "nein"}],
+                   "check_interval_seconds": 300}
 
 
 @pytest.mark.parametrize("cfg", [

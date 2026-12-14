@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Wohnungsmonitor: an apartment-listing collector (kleinanzeigen.de + gewobag.de + howoge.de) with a Flask web dashboard, meant to run as a single Docker container on a home server. Tests: `python3 -m pytest -q` (no network, time and sleeping are injected). No build step, no linter configured.
+Wohnungsmonitor: an apartment-listing collector (kleinanzeigen.de + gewobag.de + howoge.de + inberlinwohnen.de) with a Flask web dashboard, meant to run as a single Docker container on a home server. Tests: `python3 -m pytest -q` (no network, time and sleeping are injected). No build step, no linter configured.
 
 Design reference: `docs/superpowers/specs/2026-12-14-sammel-kern-design.md` (the "Sammel-Kern" design this layout implements) and the plan next to it under `docs/superpowers/plans/`.
 
@@ -12,8 +12,8 @@ Design reference: `docs/superpowers/specs/2026-12-14-sammel-kern-design.md` (the
 
 Two long-running Python processes started by `docker-entrypoint.sh` inside one container, sharing one SQLite database on the volume (`/data`, mounted from `./data` via `docker-compose.yml`):
 
-- **Collector** (`cd /app/app && python -m collector`, package `app/collector/`) — polls all three sources, stores listings, tracks per-source health, runs the nightly presence check. Every source run happens inside its own `try/except` in `Runner.tick()`, so a failing source or an invalid config never stops the others or kills the process.
-- **Dashboard** (`app/dashboard.py`) — Flask app on `:5000`, serves `app/templates/index.html` and a small JSON API (`/api/listings`, `/api/stats`, `/api/mark_seen`, `/api/delete/<id>`, `/api/config`, `/api/log`, `/api/health`) as a thin layer over `Store`. No auth — meant for local network only. `/api/config` and `/api/log` take an optional `?source=` (`kleinanzeigen` (default), `gewobag`, `howoge`); `/api/config` POST validates and rejects invalid configs with HTTP 400; `/api/log?source=` filters the shared log by the `[source]` prefix.
+- **Collector** (`cd /app/app && python -m collector`, package `app/collector/`) — polls all four sources, stores listings, tracks per-source health, runs the nightly presence check. Every source run happens inside its own `try/except` in `Runner.tick()`, so a failing source or an invalid config never stops the others or kills the process.
+- **Dashboard** (`app/dashboard.py`) — Flask app on `:5000`, serves `app/templates/index.html` and a small JSON API (`/api/listings`, `/api/stats`, `/api/mark_seen`, `/api/delete/<id>`, `/api/config`, `/api/log`, `/api/health`) as a thin layer over `Store`. No auth — meant for local network only. `/api/config` and `/api/log` take an optional `?source=` (`kleinanzeigen` (default), `gewobag`, `howoge`, `inberlinwohnen`); `/api/config` POST validates and rejects invalid configs with HTTP 400; `/api/log?source=` filters the shared log by the `[source]` prefix.
 
 The entrypoint stops the whole container when either process dies, so Docker restarts both.
 
@@ -32,12 +32,13 @@ The entrypoint stops the whole container when either process dies, so Docker res
 | `migrate.py` | one-time import of the legacy JSON files |
 | `sources/__init__.py` | `SOURCES` registry (name -> module) |
 | `sources/base.py` | `FetchResult` (`listings`, `raw_count`, `http_status`, `page_ok`, `error`; `outcome` is `ok`/`suspect`/`error`) |
-| `sources/kleinanzeigen.py`, `gewobag.py`, `howoge.py` | one source each |
+| `matching.py` | `match_key()`: the key that groups the same flat across sources (see "Grouping via `match_key`") |
+| `sources/kleinanzeigen.py`, `gewobag.py`, `howoge.py`, `inberlinwohnen.py` | one source each |
 
 ### Store: tables and states
 
 Database `data/wohnungsmonitor.db`.
-- `listings` — `id` is `kleinanzeigen-<adid>`, `gewobag-<slug>` or `howoge-<uid>`. `status` is `active` or `gone` (`gone_at`); `seen_at` NULL means "new" in the dashboard; `hidden_at` set means the user removed it (it never comes back, even if the source keeps delivering it); `missed_runs` counts consecutive complete cycles in which a "complete" source did not deliver it. Re-finding a listing only updates `last_seen_at` and changed fields, resets `missed_runs`, and turns `gone` back into `active` — `seen_at`/`hidden_at` are kept. Gone listings are deleted 30 days after `gone_at` (`Store.prune`), also hidden ones; that is the only deletion. There is no `max_listings_stored` any more.
+- `listings` — `id` is `kleinanzeigen-<adid>`, `gewobag-<slug>`, `howoge-<uid>` or `inberlinwohnen-<id>`. `match_key` groups rows of the same flat (see below). `status` is `active` or `gone` (`gone_at`); `seen_at` NULL means "new" in the dashboard; `hidden_at` set means the user removed it (it never comes back, even if the source keeps delivering it); `missed_runs` counts consecutive complete cycles in which a "complete" source did not deliver it. Re-finding a listing only updates `last_seen_at` and changed fields, resets `missed_runs`, and turns `gone` back into `active` — `seen_at`/`hidden_at` are kept. Gone listings are deleted 30 days after `gone_at` (`Store.prune`), also hidden ones; that is the only deletion. There is no `max_listings_stored` any more.
 - `runs` — one row per search fetch: `outcome` (`ok`/`suspect`/`error`), `http_status`, `raw_count` (before own filters), `kept_count`, `new_count`, `error`. Rows older than 14 days are pruned.
 - `source_state` — per source `next_due_at` and `last_housekeeping_label` (the night label of the last nightly check), so schedules survive restarts.
 - `problems` — open faults, one row per `(source, kind, subject)`; a source is unhealthy while it has any row. Kinds: `fetch` (subject = search name), `config` (config file invalid), `housekeeping` (nightly check unreliable).
@@ -52,7 +53,23 @@ A module in `app/collector/sources/` exposing:
 - `check_alive(listing) -> "alive" | "gone" | "unknown"` — only for `partial` sources; used by the nightly check.
 - `PAGE_MARKER` idea: `page_ok` answers "does this response have the traits of a real result page?" so "source broken" is distinguishable from "genuinely nothing there". kleinanzeigen: `raw_count > 0`; gewobag: the rental search form (`PAGE_MARKER = "form.rental-form"`) is present, even with 0 hits; howoge: the response is JSON with the key `immoobjects`.
 
+`FetchResult.present_ids` (optional): ids the source knows to be present even though it did not deliver them as listings this run; when set, `presence.apply_complete_cycle` uses it instead of the listings' ids.
+
 Then register it in `sources/__init__.py` and add its config filename/default to `config.py`. Runner, store and dashboard need no changes.
+
+### inberlinwohnen.de (`sources/inberlinwohnen.py`)
+
+Aggregator of the state-owned landlords (degewo, Gewobag, HOWOGE, WBM, ...), added as a safety net next to the direct sources. `INVENTORY_MODE = "complete"`. The page (`/wohnungsfinder/?page=N`) is server-rendered Livewire: each flat is a `wire:snapshot` attribute (HTML-escaped JSON) on its element, plus one snapshot carrying `itemIds` (the whole stock's ids, ~550) and `itemsPerPage`. `parse_page` reads these snapshots, not CSS. All filters (`bezirke`, `zimmer_von/bis`, `wbs`, `gesamtmiete_bis`, keywords) run client-side; the portal has no usable server-side filter. Numbers are read in German ("1.221,97", "2,5") and dot-decimal ("3.5"); unreadable or non-finite values count as unreadable and the flat is kept. A flat whose snapshot cannot be read at all is skipped with a WARNING and counted. Both `exclude_keywords` and `exclude_title_keywords` default to `[]` here (portal carries only offers; the shared title defaults dropped a real offer "Nachmieter gesucht – Familienwohnung ...").
+
+Fetch pattern: a normal cycle fetches pages 1-2 only (newest flats). A **full run** (all pages, ~55, 1-2 s pause between requests) happens once per calendar day, after process start and after the search changed. After a failed or "suspect" full run the next full attempt comes after `FULL_RETRY_SECONDS` = 3600 s at the earliest. If the stock shrinks mid-run, the last page comes up short and the run is reported `suspect` (nothing stored): safe, but shows as one failed run. This state lives in memory in the module (`_state`), so a restart means a full run; it is not in the database.
+
+`present_ids`: a normal cycle sees only two pages, but must not make older flats look gone, so it returns the filter-matching flats known from the last full run (plus newly matching ones) intersected with page 1's current `itemIds` list; before any full run it returns all listed ids. After a full run, flats listed in `itemIds` but never seen on any fetched page (page shifted while paging) count as matching until the next full run. A flat that no longer appears in `itemIds` drops out of `present_ids` at once.
+
+### Grouping via `match_key`
+
+The same flat can arrive from a direct source (gewobag, howoge) and from inberlinwohnen, as separate rows. `matching.match_key(listing_id, url)` (stored in column `listings.match_key`, backfilled on start) is `"<domain>/<last path segment without .html, lowercase>"` for URLs on `gewobag.de` and `howoge.de` only; otherwise it is the listing id itself. Why only those two: the segment is the landlord's own object id there, identical in the direct source and in inberlinwohnen's deeplink. Other landlords' links are not safe to match (GESOBAU links have no path segment at all, WBM/degewo use other id schemes), and a wrong merge would hide a real flat, so they stay separate.
+
+Rules (in `Store`): `visible_listings()` shows one entry per `match_key`; the group is visible if at least one row is `active` and no row is hidden; the shown row is preferably one whose source is not `inberlinwohnen`; `found_at` is the oldest `first_seen_at` of the group; `is_new` only if no row of the group has `seen_at`. `Store.hide()` hides the whole group. Any later evaluation over listings (push notifications, statistics, ...) must go through `match_key`, otherwise one flat is reported twice.
 
 ### Presence: when is a listing "gone"
 
@@ -82,6 +99,7 @@ The runner ticks every 30 s; due times live in `source_state`, so restarts do no
 - `config.json` — kleinanzeigen searches + `check_interval_seconds`, `housekeeping_hour`, optional `quiet_hours`; auto-created from `DEFAULT_CONFIGS` in `config.py` if missing. `max_listings_stored` and `user_agent` are ignored. A legacy search with `"source": "gewobag"` in this file is skipped with a warning (Gewobag uses its own file).
 - `gewobag_config.json` — Gewobag searches (`bezirke`, `zimmer_von`/`bis`, ...); auto-created if missing.
 - `howoge_config.json` — HOWOGE searches + `check_interval_seconds`; auto-created if missing.
+- `inberlinwohnen_config.json` — inberlinwohnen searches + `check_interval_seconds`; auto-created if missing.
 - `crawler.log` — shared rotating log (5 MB x 3) with the source in the prefix; tailed by `docker compose logs` and `/api/log`. `howoge_crawler.log` is no longer written.
 - `listings.json.migrated`, `howoge_listings.json.migrated` — leftovers of the one-time import: on first start with an empty database `migrate_legacy()` imports `listings.json`/`howoge_listings.json` (kleinanzeigen IDs get the `kleinanzeigen-` prefix; `is_new: false` becomes `seen_at = first_seen_at`) and renames the files. Unreadable files stay in place with an error in the log. `housekeeping_state.json` is obsolete.
 
@@ -115,6 +133,8 @@ See README.md's field table for the full list. Kleinanzeigen: besides its native
 Gewobag searches use a district-based field set: `bezirke` (list of Gewobag district slugs, taken straight from their site's own filter URL, e.g. `pankow`, `pankow-prenzlauer-berg`, `friedrichshain-kreuzberg-friedrichshain`), `zimmer_von`/`zimmer_bis`, `gesamtmiete_von`/`gesamtmiete_bis`, `gesamtflaeche_von`/`gesamtflaeche_bis`, `objekttyp` (default `["wohnung"]`). `max_distance_km` doesn't apply (no radius concept); `exclude_keywords` still works if set, but defaults to `[]` since Gewobag's own "Wohnung" category is curated.
 
 HOWOGE searches: `kiez` (list of Berlin Bezirk names, passed to HOWOGE's API server-side), `wbs` (`"ja"`/`"nein"`, server-side too), `min_rooms`/`max_rooms` (client-side post-filter — HOWOGE's API only accepts a single exact room count). HOWOGE's search always returns its entire current stock, so one filtered fetch per search is already the complete inventory.
+
+inberlinwohnen searches: `bezirke` (whole Bezirk names, case-insensitive; empty = all), `zimmer_von`/`zimmer_bis`, `wbs` (`"ja"`/`"nein"`), `gesamtmiete_bis`, optional `exclude_keywords`/`exclude_title_keywords` (default `[]`). All filters are client-side. One search is expected: the portal's whole stock is fetched per search, so more searches re-fetch the pages.
 
 The dashboard's config screen has a textarea per file (`/api/config?source=...`); saves are validated server-side (HTTP 400 with a German message on error).
 

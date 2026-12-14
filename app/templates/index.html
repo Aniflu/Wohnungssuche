@@ -240,13 +240,13 @@ header {
   background: var(--surface2); border-radius: 10px; padding: 12px;
 }
 .config-info code { color: var(--accent2); font-size: 11px; }
-#config-json, #config-json-gewobag, #config-json-howoge {
+#config-json, #config-json-gewobag, #config-json-howoge, #config-json-inberlinwohnen {
   width: 100%; background: var(--bg); border: 1px solid var(--border);
   border-radius: 10px; padding: 12px; color: var(--text);
   font-size: 11px; font-family: 'DM Mono', monospace; line-height: 1.7;
   outline: none; min-height: 320px; resize: vertical;
 }
-#config-json:focus, #config-json-gewobag:focus, #config-json-howoge:focus { border-color: var(--accent); }
+#config-json:focus, #config-json-gewobag:focus, #config-json-howoge:focus, #config-json-inberlinwohnen:focus { border-color: var(--accent); }
 
 /* ── Log screen ──────────────────────────────────────── */
 .log-screen { padding: 12px 12px 20px; }
@@ -510,6 +510,14 @@ header {
           <span class="action-icon">💾</span> Speichern
         </button>
       </div>
+
+      <h2 style="margin-top:24px">KONFIGURATION – INBERLINWOHNEN</h2>
+      <textarea id="config-json-inberlinwohnen" spellcheck="false"></textarea>
+      <div style="margin-top:10px">
+        <button class="action-btn primary" onclick="saveConfig('inberlinwohnen')">
+          <span class="action-icon">💾</span> Speichern
+        </button>
+      </div>
     </div>
   </div>
 
@@ -678,7 +686,7 @@ function renderListings() {
   }
 }
 
-const SOURCE_LABELS = { kleinanzeigen: 'Kleinanzeigen', gewobag: 'Gewobag', howoge: 'HOWOGE' };
+const SOURCE_LABELS = { kleinanzeigen: 'Kleinanzeigen', gewobag: 'Gewobag', howoge: 'HOWOGE', inberlinwohnen: 'inberlinwohnen' };
 
 function cardHTML(l) {
   const time = l.found_at ? new Date(l.found_at).toLocaleString('de-DE') : '';
@@ -774,7 +782,7 @@ function showScreen(name) {
     document.getElementById('screen-' + s).classList.toggle('active', s === name);
     document.getElementById('nav-' + s).classList.toggle('active', s === name);
   });
-  if (name === 'config') { loadConfig('kleinanzeigen'); loadConfig('gewobag'); loadConfig('howoge'); }
+  if (name === 'config') { loadConfig('kleinanzeigen'); loadConfig('gewobag'); loadConfig('howoge'); loadConfig('inberlinwohnen'); }
   if (name === 'log')    loadLog();
 }
 
@@ -805,6 +813,8 @@ async function showDesktopTab(name, render = true) {
     const cfgGewobag = await rg.json();
     const rh = await fetch('/api/config?source=howoge');
     const cfgHowoge = await rh.json();
+    const ri = await fetch('/api/config?source=inberlinwohnen');
+    const cfgIbw = await ri.json();
     dc.innerHTML = `
       <div style="padding:20px">
         <div class="config-info" style="margin-bottom:12px">
@@ -825,6 +835,11 @@ async function showDesktopTab(name, render = true) {
         <textarea id="config-json-howoge" spellcheck="false" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;color:var(--text);font-size:12px;font-family:'DM Mono',monospace;line-height:1.7;outline:none;min-height:300px;resize:vertical">${JSON.stringify(cfgHowoge, null, 2)}</textarea>
         <div style="margin-top:12px">
           <button class="action-btn primary" onclick="saveConfig('howoge')" style="max-width:200px">💾 Speichern</button>
+        </div>
+        <h2 style="font-size:11px;letter-spacing:0.1em;color:var(--muted);margin:20px 0 6px">INBERLINWOHNEN</h2>
+        <textarea id="config-json-inberlinwohnen" spellcheck="false" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;color:var(--text);font-size:12px;font-family:'DM Mono',monospace;line-height:1.7;outline:none;min-height:300px;resize:vertical">${JSON.stringify(cfgIbw, null, 2)}</textarea>
+        <div style="margin-top:12px">
+          <button class="action-btn primary" onclick="saveConfig('inberlinwohnen')" style="max-width:200px">💾 Speichern</button>
         </div>
       </div>`;
   } else if (name === 'log') {

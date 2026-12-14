@@ -1,7 +1,7 @@
 # Aufgenommen 2026-12-14 von https://www.inberlinwohnen.de/wohnungsfinder/ (Seite 1), Wohnungs-IDs: 25538, 25537, 25536, 25535, 25534, 25533, 25532, 25528, 25527, 25526
 import html, json
 from pathlib import Path
-from collector.sources import inberlinwohnen as ibw
+from collector.sources import SOURCES, inberlinwohnen as ibw
 
 FIX = Path(__file__).parent / "fixtures"
 REAL = (FIX / "inberlinwohnen_page1.html").read_text(encoding="utf-8")
@@ -37,7 +37,8 @@ def page(item_ids, items, per_page=10):
             + "".join(snap({"item": i}) for i in items) + "</body></html>")
 
 
-def test_constants():
+def test_registry_and_constants():
+    assert SOURCES["inberlinwohnen"] is ibw
     assert ibw.NAME == "inberlinwohnen" and ibw.INVENTORY_MODE == "complete"
     assert not hasattr(ibw, "check_alive")
 
