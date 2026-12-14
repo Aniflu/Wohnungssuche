@@ -17,8 +17,11 @@ def _convert(entry: dict, now: datetime) -> dict:
     listing_id = str(entry["id"])
     if source == "kleinanzeigen" and not listing_id.startswith("kleinanzeigen-"):
         listing_id = f"kleinanzeigen-{listing_id}"
-    found_at = entry.get("found_at") or now.isoformat()
-    row = {f: entry.get(f) for f in TEXT_FIELDS}
+    found_at = entry.get("found_at")
+    if not isinstance(found_at, str) or not found_at:
+        found_at = now.isoformat()
+    row = {f: (v if v is None or isinstance(v, str) else str(v))
+           for f, v in ((f, entry.get(f)) for f in TEXT_FIELDS)}
     row.update(id=listing_id, source=source, first_seen_at=found_at,
                last_seen_at=found_at,
                seen_at=None if entry.get("is_new") else found_at)
@@ -37,17 +40,19 @@ def _import_file(store, path: Path, now: datetime) -> int:
                   path.name)
         return 0
     imported = skipped = 0
-    try:
-        for entry in data:
-            if not isinstance(entry, dict) or not entry.get("id"):
-                skipped += 1
-                continue
+    for entry in data:
+        if (not isinstance(entry, dict) or entry.get("id") is None
+                or entry.get("id") == ""):
+            skipped += 1
+            continue
+        try:
             store.import_listing(_convert(entry, now))
-            imported += 1
-    except Exception:
-        log.exception("[migration] Import von %s abgebrochen, Datei bleibt unverändert",
-                      path.name)
-        return imported
+        except Exception as exc:
+            skipped += 1
+            log.warning("[migration] %s: Eintrag %s übersprungen: %s",
+                        path.name, entry.get("id"), exc)
+            continue
+        imported += 1
     if skipped:
         log.warning("[migration] %s: %d Einträge übersprungen", path.name, skipped)
     try:

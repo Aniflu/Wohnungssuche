@@ -14,7 +14,7 @@ def write(path, data):
 
 def entry(id, source=None, is_new=False, found_at="2026-12-01T09:00:00", **over):
     e = {"id": id, "title": "Titel", "price": "900 €", "location": "Berlin",
-         "description": "d", "url": "https://x/" + id, "image": "", "search_name": "s",
+         "description": "d", "url": f"https://x/{id}", "image": "", "search_name": "s",
          "found_at": found_at, "is_new": is_new}
     if source:
         e["source"] = source
@@ -108,3 +108,36 @@ def test_imported_kleinanzeigen_listing_is_refound_not_duplicated(store, tmp_pat
     write(tmp_path / "listings.json", [entry("123")])
     migrate_legacy(store, tmp_path, NOW)
     assert store.upsert_listings([listing(id="kleinanzeigen-123")], NOW) == 0
+
+
+def test_bad_entry_does_not_stop_the_rest_of_the_file(store, tmp_path, caplog, monkeypatch):
+    write(tmp_path / "listings.json", [entry("1"), entry("2"), entry("3")])
+    original = store.import_listing
+
+    def flaky(row):
+        if row["id"] == "kleinanzeigen-2":
+            raise RuntimeError("kaputt")
+        original(row)
+
+    monkeypatch.setattr(store, "import_listing", flaky)
+    with caplog.at_level(logging.INFO):
+        assert migrate_legacy(store, tmp_path, NOW) == 2
+    assert set(by_id(store)) == {"kleinanzeigen-1", "kleinanzeigen-3"}
+    assert (tmp_path / "listings.json.migrated").exists()
+    assert any(r.levelno == logging.WARNING and "2" in r.getMessage()
+               and r.getMessage().startswith("[migration]") for r in caplog.records)
+    assert any("1 Einträge übersprungen" in r.getMessage() for r in caplog.records)
+
+
+def test_non_string_fields_are_coerced(store, tmp_path):
+    write(tmp_path / "listings.json", [entry("1", price=1200, found_at=12345)])
+    assert migrate_legacy(store, tmp_path, NOW) == 1
+    item = by_id(store)["kleinanzeigen-1"]
+    assert item["price"] == "1200"
+    assert item["found_at"] == NOW.isoformat()
+
+
+def test_falsy_integer_id_is_imported(store, tmp_path):
+    write(tmp_path / "listings.json", [entry(0)])
+    assert migrate_legacy(store, tmp_path, NOW) == 1
+    assert "kleinanzeigen-0" in by_id(store)
