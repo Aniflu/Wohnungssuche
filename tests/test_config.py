@@ -45,6 +45,9 @@ def test_inberlinwohnen_default_config():
     {"searches": [{"name": "a"}, {"name": "a"}]},
     {"searches": [], "check_interval_seconds": 5},
     {"searches": [], "check_interval_seconds": True},
+    {"searches": [], "check_interval_seconds": 1e15},
+    {"searches": [], "check_interval_seconds": 86401},
+    {"searches": [], "check_interval_seconds": 10**400},
     {"searches": [], "quiet_hours": [22]},
     {"searches": [], "quiet_hours": [True, 6]},
     {"searches": [], "quiet_hours": [22, 24]},
@@ -54,6 +57,12 @@ def test_inberlinwohnen_default_config():
 def test_validation_messages(cfg):
     msg = validate_config(cfg, "kleinanzeigen")
     assert isinstance(msg, str) and msg
+
+
+def test_interval_upper_bound_is_one_day():
+    assert validate_config({"searches": [], "check_interval_seconds": 86400}, "kleinanzeigen") is None
+    assert "höchstens 86400" in validate_config(
+        {"searches": [], "check_interval_seconds": 10**400}, "kleinanzeigen")
 
 
 def test_missing_file_is_created_from_default(tmp_path):

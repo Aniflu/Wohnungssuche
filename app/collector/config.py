@@ -128,6 +128,9 @@ DEFAULT_CONFIGS: dict[str, dict] = {
 }
 
 
+MAX_INTERVAL_SECONDS = 86400
+
+
 def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -160,8 +163,10 @@ def validate_config(cfg: object, source: str) -> str | None:
         seen.add(name)
     if "check_interval_seconds" in cfg:
         value = cfg["check_interval_seconds"]
-        if not _is_number(value) or not math.isfinite(value) or value < 60:
-            return "Das Feld 'check_interval_seconds' muss eine Zahl von mindestens 60 sein."
+        if (not _is_number(value) or value < 60 or value > MAX_INTERVAL_SECONDS
+                or not math.isfinite(value)):
+            return (f"Das Feld 'check_interval_seconds' muss eine Zahl von mindestens 60 "
+                    f"und höchstens {MAX_INTERVAL_SECONDS} (ein Tag) sein.")
         minimum = MIN_INTERVAL_BY_SOURCE.get(source)
         if minimum and value < minimum:
             return (f"Das Feld 'check_interval_seconds' muss für diese Quelle mindestens "

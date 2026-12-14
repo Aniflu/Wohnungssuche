@@ -309,13 +309,38 @@ def _gone_checker(n_gone):
     return checker
 
 
-def test_brake_blocks_mass_removal(store):
-    seed(store, old=8, fresh=2)             # 10 aktiv, 4 waeren weg (40 %)
+def test_brake_caps_nightly_removal(store):
+    seed(store, old=8, fresh=2)             # 10 aktiv, 4 waeren weg (40 %) -> Deckel 3
     r = run_housekeeping(store, "kleinanzeigen", _gone_checker(4), NIGHT, Q, sleep_fn=no_sleep)
-    assert not r.reliable and r.gone_ids == []
-    assert "4 von 10 wären weg" in r.reason and "Bremse" in r.reason
-    assert len(store.active_listings("kleinanzeigen")) == 10
-    assert [p["kind"] for p in store.problems("kleinanzeigen")] == ["housekeeping"]
+    assert r.reliable and len(r.gone_ids) == 3
+    assert "Bremse: 3 von 4 markiert, Rest folgt in der nächsten Nacht" in r.reason
+    assert len(store.active_listings("kleinanzeigen")) == 7
+    problems = store.problems("kleinanzeigen")
+    assert [p["kind"] for p in problems] == ["housekeeping"]
+    assert "Bremse: 3 von 4 markiert" in problems[0]["detail"]
+
+
+def test_brake_leftover_is_removed_next_night_and_problem_closes(store):
+    seed(store, old=8, fresh=2)
+    first = run_housekeeping(store, "kleinanzeigen", _gone_checker(4), NIGHT, Q, sleep_fn=no_sleep)
+    nxt = NIGHT + timedelta(days=1)
+    store.upsert_listings([listing(id=i["id"]) for i in store.active_listings("kleinanzeigen")
+         if _gone_checker(4)(i) == "alive"],
+                          nxt - timedelta(minutes=20))
+    second = run_housekeeping(store, "kleinanzeigen", _gone_checker(4), nxt, Q, sleep_fn=no_sleep)
+    assert second.reliable and len(second.gone_ids) == 1 and second.reason is None
+    assert set(first.gone_ids).isdisjoint(second.gone_ids)
+    assert len(store.active_listings("kleinanzeigen")) == 6
+    assert store.problems("kleinanzeigen") == []
+
+
+def test_brake_marks_oldest_last_seen_first(store):
+    for n in range(6):                      # old5 am aeltesten ... old0 am juengsten
+        store.upsert_listings([listing(id=f"kleinanzeigen-old{n}")], NIGHT - timedelta(days=10 + n))
+    store.upsert_listings([listing(id="kleinanzeigen-new0")], NIGHT - timedelta(minutes=20))
+    r = run_housekeeping(store, "kleinanzeigen", _gone_checker(6), NIGHT, Q, sleep_fn=no_sleep)
+    assert r.reliable and len(r.gone_ids) == 3     # max(3, floor(0.3*7)=2)
+    assert set(r.gone_ids) == {"kleinanzeigen-old3", "kleinanzeigen-old4", "kleinanzeigen-old5"}
 
 
 def test_brake_does_not_apply_below_minimum(store):

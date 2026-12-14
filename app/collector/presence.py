@@ -131,11 +131,22 @@ def run_housekeeping(store, source: str, check_alive, now: datetime,
             reason = (f"Kontrollanzeige {controls[0]['id']} ist bei der "
                       f"Wiederholungsprüfung am Ende {status}")
             return _unreliable(store, source, checked, reason, now)
-        if len(gone) >= MIN_GONE_FOR_BRAKE and len(gone) > MAX_GONE_SHARE * len(active):
-            reason = f"{len(gone)} von {len(active)} wären weg – Bremse"
-            return _unreliable(store, source, checked, reason, now)
+        limit = max(MIN_GONE_FOR_BRAKE, int(MAX_GONE_SHARE * len(active)))
+        reason = None
+        if len(gone) > limit:
+            # Bremse als Nachtdeckel: die am längsten nicht gesehenen zuerst,
+            # der Rest wird in der nächsten Nacht erneut geprüft.
+            last_seen = {item["id"]: item["last_seen_at"] for item in active}
+            gone = sorted(gone, key=lambda i: (last_seen[i], i))
+            reason = (f"Bremse: {limit} von {len(gone)} markiert, "
+                      f"Rest folgt in der nächsten Nacht")
+            gone = gone[:limit]
         store.mark_gone(gone, now)
         for listing_id in gone:
             log.info("[%s] Inserat verschwunden (Einzelprüfung): %s", source, listing_id)
+        if reason:
+            log.warning("[%s] %s", source, reason)
+            store.open_problem(source, "housekeeping", "", reason, now)
+            return HousekeepingResult(True, checked, gone, reason)
     store.close_problem(source, "housekeeping", "")
     return HousekeepingResult(True, checked, gone, None)
