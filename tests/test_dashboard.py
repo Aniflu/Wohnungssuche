@@ -207,3 +207,15 @@ def test_store_is_closed_after_each_request(tmp_path, monkeypatch):
     c.get("/api/listings")
     c.get("/api/log")  # braucht keinen Store
     assert len(closed) == 2 and closed[0] is not closed[1]
+
+
+def test_stats_count_flats_not_rows(tmp_path):
+    direct = listing("howoge-1", source="howoge",
+                     url="https://www.howoge.de/immobiliensuche/wohnungssuche/detail/1770-24031-134.html")
+    portal = listing("inberlinwohnen-5", source="inberlinwohnen",
+                     url="https://www.howoge.de/wohnungen-gewerbe/wohnungssuche/detail/1770-24031-134.html?t=ibw")
+    seed(tmp_path, [(direct, T0), (portal, T0)])
+    c = create_app(tmp_path).test_client()
+    stats = c.get("/api/stats").get_json()
+    assert stats["total"] == 1 and stats["new"] == 1
+    assert len(c.get("/api/listings").get_json()) == 1

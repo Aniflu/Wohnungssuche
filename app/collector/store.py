@@ -198,16 +198,27 @@ class Store:
         return [dict(r) for r in rows]
 
     def visible_listings(self) -> list[dict]:
+        """Eine Zeile je Wohnung (match_key): Gruppe sichtbar, wenn mindestens
+        eine Zeile aktiv und keine versteckt ist."""
         with self._tx() as c:
-            rows = c.execute(
-                "SELECT * FROM listings WHERE status = 'active' "
-                "AND hidden_at IS NULL ORDER BY first_seen_at DESC, id").fetchall()
-        result = []
+            rows = c.execute("SELECT * FROM listings").fetchall()
+        groups: dict[str, list[sqlite3.Row]] = {}
         for r in rows:
-            item = {f: r[f] for f in ("id", "source", *TEXT_FIELDS)}
-            item["found_at"] = r["first_seen_at"]
-            item["is_new"] = r["seen_at"] is None
+            groups.setdefault(r["match_key"], []).append(r)
+        result = []
+        for group in groups.values():
+            active = [r for r in group if r["status"] == "active"]
+            if not active or any(r["hidden_at"] for r in group):
+                continue
+            # Direkte Quelle vor dem Portal, dann ältester Fund, dann id
+            shown = min(active, key=lambda r: (r["source"] == "inberlinwohnen",
+                                               r["first_seen_at"], r["id"]))
+            item = {f: shown[f] for f in ("id", "source", *TEXT_FIELDS)}
+            item["found_at"] = min(r["first_seen_at"] for r in group)
+            item["is_new"] = all(r["seen_at"] is None for r in group)
             result.append(item)
+        result.sort(key=lambda i: i["id"])
+        result.sort(key=lambda i: i["found_at"], reverse=True)
         return result
 
     def mark_all_seen(self, now: datetime) -> int:
@@ -220,8 +231,10 @@ class Store:
 
     def hide(self, listing_id: str, now: datetime) -> bool:
         with self._tx() as c:
-            cur = c.execute("UPDATE listings SET hidden_at=? WHERE id=?",
-                            (now.isoformat(), listing_id))
+            cur = c.execute(
+                "UPDATE listings SET hidden_at=? WHERE match_key = "
+                "(SELECT match_key FROM listings WHERE id=?)",
+                (now.isoformat(), listing_id))
             return cur.rowcount > 0
 
     def is_empty(self) -> bool:
