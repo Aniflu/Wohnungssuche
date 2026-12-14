@@ -229,7 +229,7 @@ Sichtbarkeit:
   die Rohtreffer des letzten Laufs.
 - Entstehen und Ende jeder Störung wird als WARNING/INFO geloggt.
 - **Alarm:** beim Entstehen einer Störung (und einmal täglich, solange sie
-  anhält) ruft der Kern `alert(text)` auf. Der Kanal ist austauschbar; welcher es
+  anhält) ruft der Kern `alert(text)` auf. Der Kanal ist austauschbar und
   zurückgestellt (siehe „Zurückgestellt“); bis dahin bleibt es bei
   Log und `/api/health`.
 
