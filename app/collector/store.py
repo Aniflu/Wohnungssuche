@@ -2,6 +2,7 @@
 Methode ist genau eine Transaktion. Zeitstempel sind naive ISO-Strings."""
 import logging
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -16,6 +17,8 @@ MISSED_RUNS_UNTIL_GONE = 2
 STATE_FIELDS = ("next_due_at", "last_housekeeping_label")
 RUN_RETENTION = timedelta(days=14)
 GONE_RETENTION = timedelta(days=30)
+WAL_RETRIES = 10
+WAL_RETRY_PAUSE = 0.5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS listings (
@@ -70,14 +73,25 @@ CREATE TABLE IF NOT EXISTS problems (
 
 
 class Store:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, sleep_fn=time.sleep):
         # isolation_level=None: Transaktionen steuern wir selbst (_tx)
         self._conn = sqlite3.connect(str(path), isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         # busy_timeout zuerst: beim Containerstart öffnen zwei Prozesse
         # gleichzeitig, der WAL-Wechsel muss dann warten statt zu scheitern
         self._conn.execute("PRAGMA busy_timeout=5000")
-        self._conn.execute("PRAGMA journal_mode=WAL")
+        # Beim Containerstart kann der WAL-Wechsel trotzdem 'database is locked'
+        # melden: bis zu WAL_RETRIES-mal mit kurzer Pause wiederholen
+        for attempt in range(WAL_RETRIES + 1):
+            try:
+                self._conn.execute("PRAGMA journal_mode=WAL")
+                break
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or attempt == WAL_RETRIES:
+                    raise
+                log.warning("Datenbank gesperrt beim WAL-Wechsel, neuer Versuch %d/%d",
+                            attempt + 1, WAL_RETRIES)
+                sleep_fn(WAL_RETRY_PAUSE)
         with self._tx() as c:
             # Eine Stelle für alle Tabellen, damit spätere Tasks sie erweitern
             for statement in SCHEMA.split(";"):

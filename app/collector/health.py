@@ -101,10 +101,35 @@ def send_alerts(store: Store, now: datetime) -> int:
     return sent
 
 
-def report(store: Store, searches_by_source: dict[str, list[str]]) -> dict:
+STALE_MIN_ACTIVE_MINUTES = 30
+STALE_INTERVALS = 3
+
+
+def _stale_threshold(interval_seconds: float) -> float:
+    return max(STALE_INTERVALS * interval_seconds / 60.0, STALE_MIN_ACTIVE_MINUTES)
+
+
+def _stale_problem(minutes: float) -> dict:
+    return {"kind": "fetch", "subject": "", "since": None,
+            "detail": f"Seit {int(minutes)} Minuten kein Abruf"}
+
+
+def report(store: Store, searches_by_source: dict[str, list[str]],
+           now: datetime | None = None, settings: dict[str, dict] | None = None,
+           heartbeat_at: datetime | None = None) -> dict:
+    """`now` + `settings` ({quelle: {"interval", "quiet"}}) schalten die
+    Frische-Prüfung ein; sie wird hier aus dem letzten Lauf berechnet und
+    braucht keinen laufenden Sammler. Eine Suche ohne jeden Lauf gilt nur als
+    gestört, wenn der Herzschlag des Sammlers (`heartbeat_at`) älter als die
+    Schwelle ist; ohne Herzschlag-Angabe lässt sich das nicht sagen."""
     result = {}
     for source, names in searches_by_source.items():
-        problems = store.problems(source)
+        problems = [{k: p[k] for k in ("kind", "subject", "since", "detail")}
+                    for p in store.problems(source)]
+        if not names:
+            problems.append({"kind": "config", "subject": "", "since": None,
+                             "detail": "Keine Suche konfiguriert"})
+        src_settings = (settings or {}).get(source)
         searches = []
         for name in names:
             last = store.last_run(source, name)
@@ -117,10 +142,17 @@ def report(store: Store, searches_by_source: dict[str, list[str]]) -> dict:
                 "last_raw_count": last["raw_count"] if last else None,
                 "last_error": last["error"] if last else None,
             })
-        result[source] = {
-            "healthy": not problems,
-            "problems": [{k: p[k] for k in ("kind", "subject", "since",
-                                            "detail")} for p in problems],
-            "searches": searches,
-        }
+            if now is None or src_settings is None:
+                continue
+            reference = (datetime.fromisoformat(last["started_at"]) if last
+                         else heartbeat_at)
+            if reference is None:
+                continue
+            idle = active_minutes_between(reference, now, src_settings["quiet"])
+            if idle > _stale_threshold(src_settings["interval"]):
+                stale = _stale_problem(idle)
+                stale["subject"] = name
+                problems.append(stale)
+        result[source] = {"healthy": not problems, "problems": problems,
+                          "searches": searches}
     return result

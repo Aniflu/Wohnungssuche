@@ -116,12 +116,18 @@ def create_app(data_dir: Path) -> Flask:
 
     @app.route("/api/health")
     def api_health():
-        searches = {}
+        now = datetime.now()
+        searches, per_source = {}, {}
         for source in CONFIG_FILENAMES:
             cfg, _ = configs.load(source)
-            searches[source] = [s["name"] for s in settings(cfg, source)["searches"]]
-        report = health.report(get_store(), searches)
-        report["collector"] = read_heartbeat(heartbeat_file, datetime.now())
+            per_source[source] = settings(cfg, source)
+            searches[source] = [s["name"] for s in per_source[source]["searches"]]
+        collector = read_heartbeat(heartbeat_file, now)
+        beat = (datetime.fromisoformat(collector["heartbeat_at"])
+                if collector["heartbeat_at"] else None)
+        report = health.report(get_store(), searches, now=now,
+                               settings=per_source, heartbeat_at=beat)
+        report["collector"] = collector
         return jsonify(report)
 
     return app

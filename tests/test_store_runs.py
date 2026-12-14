@@ -1,5 +1,8 @@
+import sqlite3
 from datetime import datetime, timedelta
 
+import pytest
+from collector.store import Store
 from conftest import listing
 
 T0 = datetime(2026, 12, 14, 10)
@@ -79,3 +82,69 @@ def test_prune_removes_old_runs_and_long_gone_listings(store):
     assert store.first_run("kleinanzeigen", "young") is not None
     left = {r["id"] for r in store._conn.execute("SELECT id FROM listings")}
     assert left == {"kleinanzeigen-young", "kleinanzeigen-hidden"}
+
+
+class _LockedConn:
+    """Proxy: der WAL-Wechsel scheitert die ersten `fails`-mal mit 'database is locked'."""
+
+    def __init__(self, conn, fails):
+        self._conn, self.fails, self.attempts = conn, fails, 0
+
+    def execute(self, sql, *args):
+        if sql == "PRAGMA journal_mode=WAL":
+            self.attempts += 1
+            if self.attempts <= self.fails:
+                raise sqlite3.OperationalError("database is locked")
+        return self._conn.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def __setattr__(self, name, value):
+        if name in ("_conn", "fails", "attempts"):
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self._conn, name, value)
+
+
+def _patched_store(tmp_path, monkeypatch, fails):
+    real = sqlite3.connect
+    holder = {}
+
+    def fake(*a, **kw):
+        holder["conn"] = _LockedConn(real(*a, **kw), fails)
+        return holder["conn"]
+
+    monkeypatch.setattr("collector.store.sqlite3.connect", fake)
+    sleeps = []
+    return holder, sleeps, lambda: Store(tmp_path / "t.db", sleep_fn=sleeps.append)
+
+
+def test_wal_switch_retries_when_database_is_locked(tmp_path, monkeypatch):
+    holder, sleeps, make = _patched_store(tmp_path, monkeypatch, fails=3)
+    make().close()
+    assert holder["conn"].attempts == 4
+    assert sleeps == [0.5, 0.5, 0.5]
+
+
+def test_wal_switch_gives_up_after_ten_retries(tmp_path, monkeypatch):
+    holder, sleeps, make = _patched_store(tmp_path, monkeypatch, fails=99)
+    with pytest.raises(sqlite3.OperationalError):
+        make()
+    assert holder["conn"].attempts == 11
+    assert len(sleeps) == 10
+
+
+def test_other_operational_errors_are_not_retried(tmp_path, monkeypatch):
+    holder, sleeps, make = _patched_store(tmp_path, monkeypatch, fails=0)
+    orig = _LockedConn.execute
+
+    def boom(self, sql, *a):
+        if sql == "PRAGMA journal_mode=WAL":
+            raise sqlite3.OperationalError("disk I/O error")
+        return orig(self, sql, *a)
+
+    monkeypatch.setattr(_LockedConn, "execute", boom)
+    with pytest.raises(sqlite3.OperationalError):
+        make()
+    assert sleeps == []

@@ -205,3 +205,66 @@ def test_sync_searches_closes_inventory_problem_of_removed_search_only(store):
     store.open_problem(SRC, "fetch", "s1", "y", at("10:00"))
     health.sync_searches(store, SRC, ["s2"])
     assert kinds(store) == [("housekeeping", "")]
+
+
+def _cfg(interval=300, quiet=(22, 6)):
+    return {SRC: {"interval": interval, "quiet": quiet}}
+
+
+def test_source_without_searches_is_unhealthy_without_db_problem(store):
+    rep = health.report(store, {SRC: []})[SRC]
+    assert rep["healthy"] is False
+    assert rep["problems"] == [{"kind": "config", "subject": "", "since": None,
+                                "detail": "Keine Suche konfiguriert"}]
+    assert store.problems(SRC) == []
+
+
+def test_stale_search_is_reported_with_minutes(store):
+    run(store, at("10:00"), "ok")
+    rep = health.report(store, {SRC: ["A"]}, now=at("11:00"), settings=_cfg())[SRC]
+    assert rep["healthy"] is False
+    [p] = rep["problems"]
+    assert (p["kind"], p["subject"], p["since"]) == ("fetch", "A", None)
+    assert p["detail"] == "Seit 60 Minuten kein Abruf"
+    assert store.problems(SRC) == []
+
+
+def test_recent_search_is_healthy_and_threshold_is_3_intervals(store):
+    run(store, at("10:00"), "ok")
+    # Intervall 600 s: Schwelle max(30, 30) = 30 min; Intervall 1800 s: 90 min
+    assert health.report(store, {SRC: ["A"]}, now=at("10:25"),
+                         settings=_cfg(600))[SRC]["healthy"] is True
+    assert health.report(store, {SRC: ["A"]}, now=at("11:00"),
+                         settings=_cfg(1800))[SRC]["healthy"] is True
+    assert health.report(store, {SRC: ["A"]}, now=at("11:31"),
+                         settings=_cfg(1800))[SRC]["healthy"] is False
+
+
+def test_failed_runs_count_as_runs_for_staleness(store):
+    run(store, at("10:55"), "error")
+    assert health.report(store, {SRC: ["A"]}, now=at("11:00"),
+                         settings=_cfg())[SRC]["healthy"] is True
+
+
+def test_staleness_ignores_quiet_hours(store):
+    run(store, at("21:50"), "ok")
+    now = datetime(2026, 12, 15, 6, 10)  # 10 + 10 aktive Minuten
+    assert health.report(store, {SRC: ["A"]}, now=now,
+                         settings=_cfg())[SRC]["healthy"] is True
+    assert health.report(store, {SRC: ["A"]}, now=datetime(2026, 12, 15, 6, 40),
+                         settings=_cfg())[SRC]["healthy"] is False
+
+
+def test_never_run_search_flagged_only_when_heartbeat_is_old(store):
+    kw = dict(now=at("12:00"), settings=_cfg())
+    assert health.report(store, {SRC: ["A"]}, **kw)[SRC]["healthy"] is True
+    fresh = health.report(store, {SRC: ["A"]}, heartbeat_at=at("11:59"), **kw)
+    assert fresh[SRC]["healthy"] is True
+    old = health.report(store, {SRC: ["A"]}, heartbeat_at=at("11:00"), **kw)[SRC]
+    assert old["healthy"] is False
+    assert old["problems"][0]["detail"] == "Seit 60 Minuten kein Abruf"
+
+
+def test_report_without_now_does_not_check_staleness(store):
+    run(store, at("01:00"), "ok")
+    assert health.report(store, {SRC: ["A"]})[SRC]["healthy"] is True

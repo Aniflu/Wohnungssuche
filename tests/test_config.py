@@ -20,12 +20,12 @@ LIVE_CONFIGS = {
 
 @pytest.mark.parametrize("source", LIVE_CONFIGS)
 def test_valid_live_configs_pass(source):
-    assert validate_config(LIVE_CONFIGS[source]) is None
+    assert validate_config(LIVE_CONFIGS[source], source) is None
 
 
 @pytest.mark.parametrize("source", CONFIG_FILENAMES)
 def test_default_configs_are_valid(source):
-    assert validate_config(DEFAULT_CONFIGS[source]) is None
+    assert validate_config(DEFAULT_CONFIGS[source], source) is None
 
 
 def test_inberlinwohnen_default_config():
@@ -52,7 +52,7 @@ def test_inberlinwohnen_default_config():
     {"searches": [], "housekeeping_hour": True},
 ])
 def test_validation_messages(cfg):
-    msg = validate_config(cfg)
+    msg = validate_config(cfg, "kleinanzeigen")
     assert isinstance(msg, str) and msg
 
 
@@ -102,7 +102,7 @@ def test_atomic_write_leaves_no_tmp_file(tmp_path):
 
 
 def test_settings_defaults():
-    s = settings({"searches": []})
+    s = settings({"searches": []}, "kleinanzeigen")
     assert s["interval"] == 300
     assert s["quiet"] == (22, 6)
     assert s["hk_hour"] == 2
@@ -111,7 +111,8 @@ def test_settings_defaults():
 
 def test_settings_reads_values():
     s = settings({"searches": [{"name": "a"}], "check_interval_seconds": 120,
-                  "quiet_hours": [23, 5], "housekeeping_hour": 3})
+                  "quiet_hours": [23, 5], "housekeeping_hour": 3},
+                 "kleinanzeigen")
     assert (s["interval"], s["quiet"], s["hk_hour"]) == (120, (23, 5), 3)
 
 
@@ -123,8 +124,8 @@ def _legacy_cfg():
 
 def test_legacy_gewobag_entry_in_config_json_is_dropped(tmp_path, caplog):
     cfg = _legacy_cfg()
-    assert validate_config(cfg) is None
-    assert [s["name"] for s in settings(cfg)["searches"]] == [
+    assert validate_config(cfg, "kleinanzeigen") is None
+    assert [s["name"] for s in settings(cfg, "kleinanzeigen")["searches"]] == [
         LIVE_CONFIGS["kleinanzeigen"]["searches"][0]["name"]]
     write_config_atomic(tmp_path / "config.json", cfg)
     with caplog.at_level(logging.WARNING):
@@ -138,7 +139,7 @@ def test_legacy_gewobag_entry_in_config_json_is_dropped(tmp_path, caplog):
 def test_new_default_configs_are_valid_and_written(tmp_path, source, interval):
     cfg, err = ConfigCache(tmp_path).load(source)
     assert err is None and (tmp_path / CONFIG_FILENAMES[source]).exists()
-    s = settings(cfg)
+    s = settings(cfg, source)
     assert s["searches"][0]["plz"] == DEFAULT_TARGET_PLZ and s["searches"][0]["min_rooms"] == 3
     assert s["interval"] == interval
 
@@ -169,7 +170,7 @@ def test_landlord_interval_below_900_is_rejected(source):
     assert "900" in validate_config(cfg, source)
     assert validate_config({**cfg, "check_interval_seconds": 900}, source) is None
     assert validate_config(cfg, "adler") is None
-    assert validate_config(cfg) is None
+    assert validate_config(cfg, "kleinanzeigen") is None
 
 
 @pytest.mark.parametrize("source,expected", [("vonovia", 1050), ("deutschewohnen", 1050),
@@ -177,10 +178,42 @@ def test_landlord_interval_below_900_is_rejected(source):
                                              ("immoscout24", 600)])
 def test_settings_default_interval_per_source(source, expected):
     assert settings({"searches": []}, source)["interval"] == expected
-    assert settings({"searches": []})["interval"] == 300
 
 
 def test_cache_falls_back_when_landlord_interval_too_fast(tmp_path):
     (tmp_path / "vonovia_config.json").write_text('{"searches": [], "check_interval_seconds": 120}')
     cfg, err = ConfigCache(tmp_path).load("vonovia")
     assert err and cfg["check_interval_seconds"] == 1050
+
+
+def test_source_is_required():
+    with pytest.raises(TypeError):
+        validate_config({"searches": []})
+    with pytest.raises(TypeError):
+        settings({"searches": []})
+
+
+def test_legacy_gewobag_entry_is_kept_outside_kleinanzeigen():
+    cfg = {"searches": [{"name": "a", "source": "gewobag"}, {"name": "b"}]}
+    assert [s["name"] for s in settings(cfg, "gewobag")["searches"]] == ["a", "b"]
+    assert [s["name"] for s in settings(cfg, "kleinanzeigen")["searches"]] == ["b"]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_non_finite_interval_is_rejected(value):
+    assert validate_config({"searches": [], "check_interval_seconds": value},
+                           "kleinanzeigen")
+
+
+def test_housekeeping_hour_must_be_in_quiet_hours():
+    base = {"searches": []}
+    assert validate_config({**base, "housekeeping_hour": 2}, "adler") is None
+    msg = validate_config({**base, "housekeeping_hour": 12}, "adler")
+    assert msg and "außerhalb der Nachtruhe" in msg and "nie ausgeführt" in msg
+    cfg = {**base, "housekeeping_hour": 12, "quiet_hours": [10, 14]}
+    assert validate_config(cfg, "adler") is None
+    assert validate_config({**base, "housekeeping_hour": 3, "quiet_hours": [10, 14]},
+                           "adler")
+    # Start == Ende: keine Nachtruhe, Housekeeping nie
+    assert validate_config({**base, "housekeeping_hour": 2, "quiet_hours": [5, 5]},
+                           "adler")

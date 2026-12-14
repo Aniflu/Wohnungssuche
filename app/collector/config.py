@@ -2,12 +2,17 @@
 import copy
 import json
 import logging
+import math
 import os
+from datetime import datetime
 from pathlib import Path
+
+from .clock import in_quiet_hours
 
 log = logging.getLogger(__name__)
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+DEFAULT_QUIET_HOURS = (22, 6)
 DB_FILE = DATA_DIR / "wohnungsmonitor.db"
 LOG_FILE = DATA_DIR / "crawler.log"
 HEARTBEAT_FILE = DATA_DIR / "collector.heartbeat"
@@ -136,7 +141,7 @@ def _is_hour(value: object) -> bool:
 MIN_INTERVAL_BY_SOURCE = {"vonovia": 900, "deutschewohnen": 900, "immoscout24": 430}
 
 
-def validate_config(cfg: object, source: str | None = None) -> str | None:
+def validate_config(cfg: object, source: str) -> str | None:
     """Deutscher Fehlertext oder None, wenn die Konfiguration brauchbar ist."""
     if not isinstance(cfg, dict):
         return "Die Konfiguration muss ein JSON-Objekt sein."
@@ -155,7 +160,7 @@ def validate_config(cfg: object, source: str | None = None) -> str | None:
         seen.add(name)
     if "check_interval_seconds" in cfg:
         value = cfg["check_interval_seconds"]
-        if not _is_number(value) or value < 60:
+        if not _is_number(value) or not math.isfinite(value) or value < 60:
             return "Das Feld 'check_interval_seconds' muss eine Zahl von mindestens 60 sein."
         minimum = MIN_INTERVAL_BY_SOURCE.get(source)
         if minimum and value < minimum:
@@ -166,8 +171,14 @@ def validate_config(cfg: object, source: str | None = None) -> str | None:
         if not (isinstance(value, list) and len(value) == 2
                 and all(_is_hour(h) for h in value)):
             return "Das Feld 'quiet_hours' muss eine Liste aus zwei Stunden (0-23) sein."
-    if "housekeeping_hour" in cfg and not _is_hour(cfg["housekeeping_hour"]):
-        return "Das Feld 'housekeeping_hour' muss eine ganze Zahl von 0 bis 23 sein."
+    if "housekeeping_hour" in cfg:
+        hour = cfg["housekeeping_hour"]
+        if not _is_hour(hour):
+            return "Das Feld 'housekeeping_hour' muss eine ganze Zahl von 0 bis 23 sein."
+        quiet = tuple(cfg.get("quiet_hours", DEFAULT_QUIET_HOURS))
+        if not in_quiet_hours(datetime(2000, 1, 1, hour), quiet):
+            return (f"Das Feld 'housekeeping_hour' ({hour}) liegt außerhalb der Nachtruhe "
+                    f"({quiet[0]}-{quiet[1]} Uhr) und würde nie ausgeführt.")
     return None
 
 
@@ -215,12 +226,15 @@ class ConfigCache:
         return cfg, None
 
 
-def settings(cfg: dict, source: str | None = None) -> dict:
+def settings(cfg: dict, source: str) -> dict:
     default_interval = DEFAULT_CONFIGS.get(source, {}).get("check_interval_seconds", 300)
     quiet = cfg.get("quiet_hours")
+    # Altlast "source": "gewobag" gibt es nur in config.json (kleinanzeigen)
+    searches = [s for s in cfg["searches"]
+                if source != "kleinanzeigen" or not _is_legacy_gewobag(s)]
     return {
         "interval": cfg.get("check_interval_seconds", default_interval),
-        "quiet": tuple(quiet) if quiet is not None else (22, 6),
+        "quiet": tuple(quiet) if quiet is not None else DEFAULT_QUIET_HOURS,
         "hk_hour": cfg.get("housekeeping_hour", 2),
-        "searches": [s for s in cfg["searches"] if not _is_legacy_gewobag(s)],
+        "searches": searches,
     }

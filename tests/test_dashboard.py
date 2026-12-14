@@ -157,8 +157,8 @@ def test_health_lists_all_sources(tmp_path, client):
         {"name": "G1"}, {"name": "alt", "source": "gewobag"}]}))
     data = client.get("/api/health").get_json()
     assert set(data) == ALL | {"collector"}
-    # Namen kommen aus settings(): Altlast-Suche mit source=gewobag fehlt
-    assert [s["name"] for s in data["gewobag"]["searches"]] == ["G1"]
+    # Altlast-Filter gilt nur für kleinanzeigen: in gewobag_config.json bleibt "alt"
+    assert [s["name"] for s in data["gewobag"]["searches"]] == ["G1", "alt"]
     for source in set(data) - {"collector"}:
         assert data[source]["healthy"] is True
         assert data[source]["searches"]
@@ -266,3 +266,20 @@ def test_index_source_labels_keep_display_order(client):
             if html_key in line] == sorted(
         ("kleinanzeigen", "gewobag", "howoge", "inberlinwohnen", "vonovia",
          "deutschewohnen", "adler", "immoscout24"), key=line.index)
+
+
+def test_health_flags_idle_source_and_source_without_searches(tmp_path, client):
+    old = datetime.now().replace(microsecond=0)
+    (tmp_path / "collector.heartbeat").write_text(old.isoformat())
+    (tmp_path / "adler_config.json").write_text(json.dumps({"searches": []}))
+    store = Store(tmp_path / "wohnungsmonitor.db")
+    store.record_run("howoge", "Berlin – 3 Zimmer", datetime(2020, 1, 1, 12), 100,
+                     "ok", 200, 5, 0, 0, None)
+    store.close()
+    data = client.get("/api/health").get_json()
+    assert data["adler"]["healthy"] is False
+    assert data["adler"]["problems"][0]["detail"] == "Keine Suche konfiguriert"
+    assert data["howoge"]["healthy"] is False
+    assert data["howoge"]["problems"][0]["kind"] == "fetch"
+    assert data["howoge"]["problems"][0]["detail"].startswith("Seit ")
+    assert data["vonovia"]["healthy"] is True
