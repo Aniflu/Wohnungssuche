@@ -76,6 +76,25 @@ def capture_get(monkeypatch, module, status=200, text="", **kw):
     return seen
 
 
+def capture_post(monkeypatch, module, status=200, text="", **kw):
+    """Wie capture_get, aber für module.requests.post; merkt sich zusätzlich
+    "json" (Körper) und "timeout"."""
+    seen = {"calls": 0}
+    resp = FakeResponse(status=status, text=text, **kw)
+
+    def fake_post(url, *a, **k):
+        seen["calls"] += 1
+        seen["url"] = url
+        seen["headers"] = k.get("headers", {})
+        seen["json"] = k.get("json")
+        seen["timeout"] = k.get("timeout")
+        seen["kwargs"] = k
+        return resp
+
+    monkeypatch.setattr(module.requests, "post", fake_post)
+    return seen
+
+
 class FakeSession:
     """Ersatz für requests.Session: gibt die Antworten der Reihe nach zurück
     und merkt sich die Aufrufe als (url, kwargs)."""
