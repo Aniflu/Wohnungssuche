@@ -24,6 +24,7 @@ DEFAULT_EXCLUDE_KEYWORDS = [
     " months", "eine woche", " a week",
     # Möbliert ist auf kleinanzeigen fast durchgehend Kurzzeit-/Zwischenmiete.
     "möbliert", "moebliert", "furnished",
+    "temporary",
 ]
 
 # Gesuche (jemand sucht eine Wohnung) landen trotz Kategorie "Wohnung mieten"
@@ -46,6 +47,25 @@ def _normalize(text: str) -> str:
     return text
 
 
+def _contains_keyword(keyword: str, text: str) -> bool:
+    """Enthält der (normalisierte) Text das (normalisierte) Stichwort?
+    Beginnt das Stichwort mit einem Buchstaben, greift es nur am Wortanfang
+    ("unbefristet" trifft nicht "befristet"); Stichwörter mit führendem
+    Leerzeichen oder Ziffer bleiben reine Teilstring-Treffer. "in wg" trifft
+    nicht, wenn "-geeign"/" geeign" folgt (WG-geeignete Wohnung)."""
+    start = text.find(keyword)
+    while start != -1:
+        end = start + len(keyword)
+        at_word_start = (not keyword[0].isalpha()
+                         or start == 0 or not text[start - 1].isalpha())
+        wg_geeignet = (keyword == "in wg"
+                       and text.startswith(("-geeign", " geeign"), end))
+        if at_word_start and not wg_geeignet:
+            return True
+        start = text.find(keyword, start + 1)
+    return False
+
+
 def matched_exclude_keyword(listing: dict, search: dict) -> str | None:
     """Prüft ein Inserat gegen die Ausschluss-Stichwörter einer Suche.
     Gibt das erste treffende Stichwort zurück, sonst None."""
@@ -59,7 +79,7 @@ def matched_exclude_keyword(listing: dict, search: dict) -> str | None:
         if _normalize(kw) in title:
             return kw
     for kw in exclude_keywords:
-        if _normalize(kw) in full:
+        if _contains_keyword(_normalize(kw), full):
             return kw
     return None
 
@@ -67,12 +87,17 @@ def matched_exclude_keyword(listing: dict, search: dict) -> str | None:
 def apply_keyword_filter(listings: list, search: dict) -> list:
     """Entfernt WG-Zimmer, Zwischenmieten und Gesuche aus einer Trefferliste."""
     kept = []
+    counts: dict[str, int] = {}
     for l in listings:
         kw = matched_exclude_keyword(l, search)
         if kw:
             log.debug(f"Gefiltert (»{kw}«): {l.get('title', '')[:70]}")
+            counts[kw] = counts.get(kw, 0) + 1
         else:
             kept.append(l)
+    if counts:
+        detail = ", ".join(f"{kw.strip()} ×{n}" for kw, n in counts.items())
+        log.info(f"{sum(counts.values())} Inserate per Stichwort ausgeschlossen: {detail}")
     return kept
 
 
