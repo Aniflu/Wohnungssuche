@@ -45,6 +45,12 @@ Data files (`/data`, not in git):
 
 kleinanzeigen.de runs Akamai bot protection: a *reused* `requests.Session` gets correct results on its first request only — every subsequent request on that same session comes back HTTP 200 but with zero listings (silently, no error), because the `_abck` cookie set on the first response marks the session as a bot without real browser JS execution. Verified by direct reproduction (3/3 fresh sessions succeeded; every session-reuse attempt failed on the 2nd request). Because of this, `fetch_search()` and `check_listing_alive()` deliberately use `requests.get()` fresh per call rather than a session passed down from `run_crawler()`. **Do not reintroduce a shared session for kleinanzeigen.de calls** — it will silently zero out results after the first cycle following every container restart, which is hard to notice since requests still return 200.
 
+### kleinanzeigen parsing: structure, not class names
+
+kleinanzeigen.de redesigned its result page around 2026-09-01: cards are now `<article data-adid=… data-href=…>` styled with Tailwind utility classes only — the old `aditem-*` classes are gone. `parse_listings()` therefore reads by structure (heading `h3`, the `p` right after it as description, the `p` that consists *only* of a price, the `span` starting with a 5-digit PLZ and its parent for location + distance); the old selectors remain only as fallback. Highlighted ("TOP") ads appear twice in one result page, so `parse_listings()` dedups by ID — otherwise `merge_listings()` treats the second copy as "already known" and clears `is_new` immediately.
+
+Two silent-failure lessons from that outage (zero kleinanzeigen results from 2026-09-01 to 2026-12-14, unnoticed): don't send your own `Accept-Encoding` with `br` (requests can't decode Brotli without an extra package, the parser got binary garbage), and a 200 response with zero parsed cards is logged as WARNING in `fetch_search()`, not INFO — in Berlin it's practically always a defect, not "nothing new".
+
 ### Listing filters happen in two stages
 
 kleinanzeigen's own search filters (room count `zimmer_d`, `swap_s`) don't distinguish "whole apartment" from "WG-Zimmer" (single room in a shared flat) or "Zwischenmiete"/"Untermiete" (temporary sublet) — both are filed under the same "Wohnung mieten" category with the whole apartment's room count attached. So filtering happens in `fetch_search()` after `parse_listings()`, in order:

@@ -244,8 +244,18 @@ def parse_listings(html: str, search_name: str) -> list:
     """Parst die Suchergebnisseite und gibt eine Liste von Inseraten zurück."""
     soup = BeautifulSoup(html, "html.parser")
     results = []
+    seen_ids = set()
 
-    articles = soup.select("article.aditem") or soup.select("li[data-adid]")
+    # Seit dem Redesign (ca. 2026-09-01) sind die Karten <article data-adid=…>
+    # mit reinen Tailwind-Utility-Klassen – die alten "aditem"-Klassen gibt es
+    # nicht mehr. Deshalb wird über die Struktur geparst (h3, erster Absatz,
+    # Absatz mit "€", Span mit PLZ) statt über Klassennamen; die alten
+    # Selektoren bleiben nur als Fallback.
+    articles = (
+        soup.select("article[data-adid]")
+        or soup.select("article.aditem")
+        or soup.select("li[data-adid]")
+    )
 
     for art in articles:
         try:
@@ -264,20 +274,44 @@ def parse_listings(html: str, search_name: str) -> list:
             if not ad_id:
                 continue
 
-            title_el = art.select_one(".ellipsis, .aditem-title, h2.text-module-begin")
+            # Hervorgehobene ("TOP") Anzeigen stehen doppelt in der Trefferliste.
+            # Ohne Dedup würde merge_listings() den zweiten Treffer als "schon
+            # bekannt" werten und die frisch gefundene Anzeige sofort entwerten.
+            if str(ad_id) in seen_ids:
+                continue
+            seen_ids.add(str(ad_id))
+
+            heading_el = art.select_one("h3, h2")
+            title_el = heading_el or art.select_one(".ellipsis, .aditem-title")
             title = title_el.get_text(strip=True) if title_el else "–"
 
-            price_el = art.select_one(".aditem-main--middle--price-shipping--price, p.aditem-main--middle--price")
+            # Nur ein Absatz, der *ausschließlich* aus einem Preis besteht –
+            # "€" kommt auch im Beschreibungstext vor ("Warmmiete 2.220 €").
+            price_el = (
+                next(
+                    (p for p in art.find_all("p")
+                     if re.fullmatch(r"[\d.,]+\s*€(\s*VB)?", p.get_text(strip=True))),
+                    None,
+                )
+                or art.select_one(".aditem-main--middle--price-shipping--price, p.aditem-main--middle--price")
+            )
             price_raw = price_el.get_text(strip=True) if price_el else ""
 
-            loc_el = art.select_one(".aditem-main--top--left, .aditem-location")
-            location = " ".join(loc_el.get_text().split()) if loc_el else ""
+            plz_span = next(
+                (s for s in art.find_all("span") if re.match(r"\d{5}\b", s.get_text(strip=True))),
+                None,
+            )
+            loc_el = (plz_span.parent if plz_span else None) or art.select_one(".aditem-main--top--left, .aditem-location")
+            location = " ".join(loc_el.get_text(" ").split()) if loc_el else ""
 
-            desc_el = art.select_one(".aditem-main--middle--description, p.aditem-main--middle--description")
+            desc_el = (
+                (heading_el.find_next_sibling("p") if heading_el else None)
+                or art.select_one(".aditem-main--middle--description")
+            )
             description = desc_el.get_text(strip=True) if desc_el else ""
 
             link_el = art.select_one("a[href*='/s-anzeige/']") or art.select_one("a.ellipsis")
-            href = link_el.get("href", "") if link_el else ""
+            href = art.get("data-href") or (link_el.get("href", "") if link_el else "")
             url = f"https://www.kleinanzeigen.de{href}" if href.startswith("/") else href
 
             img_el = art.select_one("img[src]")
@@ -312,7 +346,10 @@ def fetch_search(search: dict) -> list:
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "de,en-US;q=0.7,en;q=0.3",
-        "Accept-Encoding": "gzip, deflate, br",
+        # Kein eigener Accept-Encoding-Header: "br" (Brotli) kann requests ohne
+        # Zusatzpaket nicht entpacken – kleinanzeigen lieferte es trotzdem aus,
+        # der Parser bekam Datensalat und fand monatelang lautlos 0 Inserate.
+        # requests setzt selbst nur die Kodierungen, die es auch entpacken kann.
         "DNT": "1",
         "Connection": "keep-alive",
         "Upgrade-Insecure-Requests": "1",
@@ -329,6 +366,16 @@ def fetch_search(search: dict) -> list:
         resp = requests.get(url, headers=headers, timeout=20)
         resp.raise_for_status()
         listings = parse_listings(resp.text, search["name"])
+
+        if not listings:
+            # Eine Suche in Berlin ohne einen einzigen Rohtreffer ist praktisch
+            # immer ein Defekt (Layout geändert, Bot-Schutz, unlesbare Antwort)
+            # und kein "gerade nichts Neues" – deshalb laut statt als INFO.
+            log.warning(
+                f"[{search['name']}] 0 Inserate aus der Antwort gelesen "
+                f"(HTTP {resp.status_code}, {len(resp.text)} Zeichen) – "
+                f"Seitenlayout geändert oder Bot-Schutz?"
+            )
 
         before = len(listings)
         listings = apply_keyword_filter(listings, search, log_prefix=search["name"])
