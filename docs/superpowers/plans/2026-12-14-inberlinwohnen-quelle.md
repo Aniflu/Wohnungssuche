@@ -464,7 +464,7 @@ def test_parse_page_never_raises_on_garbage_snapshots():
 **Interfaces:**
 - Consumes: `parse_page`, `page_ok`, `Page`, `PREFIX` (Task 4); `FetchResult.present_ids` (Task 3); Helfer `item`, `page` aus `tests/test_source_inberlinwohnen.py` (per `from test_source_inberlinwohnen import item, page` – `tests/` liegt durch `conftest.py` im Importpfad; falls nicht, die zwei Helfer nach `conftest.py` verschieben).
 - Produces: `fetch(search: dict) -> FetchResult`; `reset_state() -> None`; Modul-Attribute `_now` (Standard `datetime.now`) und `_sleep` (Standard `time.sleep`) als Stellen für Tests; Konstanten `PAGES_PER_CYCLE = 2`, `MAX_PAGES = 150`, `FULL_RETRY_SECONDS = 3600`, `HEADERS`.
-- Abruf-Form (Tests hängen daran): `requests.get(URL, params={"page": n}, headers=HEADERS, timeout=30)`.
+- Abruf-Form (Tests hängen daran): `requests.get(URL, params={"page": n}, headers=HEADERS, timeout=(10, 30))`.
 
 - [ ] **Step 1: Tests schreiben** (`tests/test_source_inberlinwohnen_fetch.py`)
 
@@ -484,7 +484,7 @@ class Portal:
         self.items, self.per_page, self.calls, self.fail = items, per_page, [], {}
     def get(self, url, params=None, **kw):
         n = params["page"]; self.calls.append(n)
-        assert kw["timeout"] == 30 and url == ibw.URL
+        assert kw["timeout"] == (10, 30) and url == ibw.URL
         if n in self.fail:
             return self.fail[n]
         chunk = self.items[(n - 1) * self.per_page: n * self.per_page]
@@ -605,7 +605,7 @@ def test_flat_shifting_between_pages_is_counted_once(env, monkeypatch):     # Re
   - Voller Lauf fällig, wenn `full_day != heute` **und** (`full_failed_at` ist `None` oder liegt mindestens `FULL_RETRY_SECONDS` zurück).
   - Ablauf: Seite 1 holen und prüfen; daraus `total = len(item_ids)`, `per_page`, Seitenzahl `ceil(total / per_page)` (mindestens 1). Voller Lauf: bei Seitenzahl > `MAX_PAGES` Fehler mit Text `"… Seiten, Sicherheitsgrenze {MAX_PAGES} überschritten"`; sonst alle Seiten. Normaler Lauf: `min(PAGES_PER_CYCLE, Seitenzahl)` Seiten. Vor jeder weiteren Seite `_sleep(random.uniform(1, 2))`. Folgeseiten mit `page_ok(p, n, total, per_page)` gegen die Werte von Seite 1 prüfen.
   - Nicht-200 → `FetchResult.failed("HTTP <code> auf Seite <n>", http_status=<code>)`; Seite nicht ok → `FetchResult([], 0, 200, False)`; Ausnahme → `FetchResult.failed(f"{type(e).__name__}: {e}")`. In allen drei Fällen bei einem vollen Lauf `full_failed_at = _now()` setzen, `matched` und `full_day` unverändert lassen.
-  - Erfolg: Inserate über alle Seiten nach `id` entdoppeln (erstes gewinnt); `raw_count` = Summe der `raw_count` der Seiten; nach vollem Lauf `full_day = heute`, `full_failed_at = None`, `matched` = IDs der Treffer; nach normalem Lauf mit vorhandenem `matched`: Treffer dazunehmen. `present_ids`: mit `matched` → `matched ∩ {PREFIX + str(i) for i in item_ids von Seite 1}` (und `matched` auf diese Schnittmenge kürzen); ohne `matched` → alle `item_ids` mit Präfix.
+  - Erfolg: Inserate über alle Seiten nach `id` entdoppeln (erstes gewinnt); `raw_count` = Summe der `raw_count` der Seiten; nach vollem Lauf `full_day = heute`, `full_failed_at = None`, `matched` = IDs der Treffer; nach normalem Lauf mit vorhandenem `matched`: Treffer dazunehmen. `present_ids`: mit `matched` → `matched ∩ {PREFIX + str(i) for i in item_ids von Seite 1}` (`matched` dabei NICHT auf die Schnittmenge kürzen: veraltete Ids schaden nicht, und eine einmalig lückenhafte Id-Liste würde die Treffer sonst bis zum nächsten vollen Lauf verlieren); ohne `matched` → alle `item_ids` mit Präfix.
   - Log wie bei den anderen Quellen: `[inberlinwohnen] [<name>] <kept>/<raw> Inserate nach Filtern (voller Lauf, <n> Seiten)` bzw. ohne Zusatz; Fehler als WARNING.
   - `HEADERS`: an `howoge.py` orientieren, `Accept: text/html,…`, kein `Accept-Encoding`.
 

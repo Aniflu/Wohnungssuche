@@ -5,7 +5,7 @@ echo "════════════════════════�
 echo "  Wohnungsmonitor starting..."
 echo "═══════════════════════════════════════"
 
-# Collector (alle drei Quellen) im Hintergrund starten
+# Collector (alle vier Quellen) im Hintergrund starten
 (cd /app/app && exec python -m collector) &
 COLLECTOR_PID=$!
 

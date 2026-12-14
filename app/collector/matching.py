@@ -21,6 +21,7 @@ def match_key(listing_id: str, url: str) -> str:
         last = segments[-1].lower()
         if last.endswith(".html"):
             last = last[:-5]
-        return f"{domain}/{last}" if last else listing_id
+        # Objektnummern enthalten Ziffern; sonst ist es eine allgemeine Anbieterseite.
+        return f"{domain}/{last}" if any(c.isdigit() for c in last) else listing_id
     except Exception:
         return listing_id

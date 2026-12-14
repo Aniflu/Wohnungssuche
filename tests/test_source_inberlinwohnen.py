@@ -122,6 +122,11 @@ def test_unreadable_flat_is_skipped_but_counted(caplog):
     assert p.raw_count == 2 and p.readable == 1 and len(p.listings) == 1
     assert ibw.page_ok(p, 1) and "WARNING" in caplog.text
 
+def test_non_http_deeplink_makes_the_flat_unreadable(caplog):
+    p = ibw.parse_page(page([1, 2], [item(1), item(2, deeplink="javascript:alert(1)")]), SEARCH)
+    assert p.raw_count == 2 and p.readable == 1 and [l["id"] for l in p.listings] == ["inberlinwohnen-1"]
+    assert ibw.page_ok(p, 1) and "WARNING" in caplog.text
+
 def test_page_ok_cases():
     assert ibw.page_ok(ibw.parse_page(page([], []), SEARCH), 1)                       # leerer Bestand
     assert not ibw.page_ok(ibw.parse_page((FIX / "inberlinwohnen_no_livewire.html").read_text(), SEARCH), 1)

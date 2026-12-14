@@ -33,6 +33,8 @@ PREFIX = "inberlinwohnen-"
 PAGES_PER_CYCLE = 2         # normaler Lauf: nur die neuesten Seiten
 MAX_PAGES = 150             # Sicherheitsgrenze für den vollen Lauf
 FULL_RETRY_SECONDS = 3600   # Pause nach einem gescheiterten vollen Lauf
+FULL_RUN_BUDGET_SECONDS = 600   # Zeitgrenze für einen vollen Lauf (blockiert die Sammelschleife)
+PROGRESS_EVERY = 10         # Fortschrittszeile im vollen Lauf alle n Seiten
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -41,6 +43,7 @@ HEADERS = {
 
 _now = datetime.now      # Stellen für Tests
 _sleep = time.sleep
+_monotonic = time.monotonic   # Zeitmessung des vollen Laufs, für Tests ersetzbar
 
 _SNAPSHOT_RE = re.compile(r'wire:snapshot="([^"]*)"')
 
@@ -211,7 +214,8 @@ def parse_page(text: str, search: dict) -> Page:
             if isinstance(it, dict) and "deeplink" in it:
                 page.raw_count += 1
                 link = it.get("deeplink")
-                if it.get("id") is None or not isinstance(link, str) or not link.strip():
+                if (it.get("id") is None or not isinstance(link, str)
+                        or not link.strip().lower().startswith(("http://", "https://"))):
                     log.warning(f"[{NAME}] Wohnung ohne ID oder Link übersprungen: "
                                 f"id={it.get('id')!r} objectId={it.get('objectId')!r} title={it.get('title')!r}")
                     continue
@@ -286,7 +290,7 @@ def _full_run_due(st: dict, now: datetime) -> bool:
 
 
 def _get_page(n: int, search: dict) -> tuple[requests.Response, Page]:
-    resp = requests.get(URL, params={"page": n}, headers=HEADERS, timeout=30)
+    resp = requests.get(URL, params={"page": n}, headers=HEADERS, timeout=(10, 30))
     page = parse_page(resp.text, search) if resp.status_code == 200 else Page()
     return resp, page
 
@@ -295,12 +299,14 @@ def _present_ids(st: dict, first: Page) -> set[str]:
     listed = {f"{PREFIX}{i}" for i in first.item_ids}
     if st["matched"] is None:
         return listed   # noch kein voller Lauf: im Zweifel alle
-    st["matched"] &= listed
-    return set(st["matched"])
+    # Nicht kürzen: veraltete Ids schaden nicht (jeder Lauf schneidet neu, der volle baut neu auf);
+    # eine einmalig lückenhafte Id-Liste darf die gemerkten Treffer nicht dauerhaft verkleinern.
+    return st["matched"] & listed
 
 
 def _run(search: dict, st: dict, full: bool, now: datetime) -> FetchResult:
     name = search.get("name")
+    started = _monotonic()
     resp, first = _get_page(1, search)
     if resp.status_code != 200:
         return FetchResult.failed(f"HTTP {resp.status_code} auf Seite 1", http_status=resp.status_code)
@@ -314,6 +320,11 @@ def _run(search: dict, st: dict, full: bool, now: datetime) -> FetchResult:
 
     results = [first]
     for n in range(2, pages + 1):
+        if full and _monotonic() - started > FULL_RUN_BUDGET_SECONDS:
+            return FetchResult.failed(f"voller Lauf zu langsam (Zeitgrenze {FULL_RUN_BUDGET_SECONDS} s), "
+                                      f"abgebrochen vor Seite {n} von {pages}")
+        if full and n % PROGRESS_EVERY == 0:
+            log.info(f"[{NAME}] [{name}] voller Lauf: Seite {n}/{pages}")
         _sleep(random.uniform(1, 2))
         resp, nxt = _get_page(n, search)
         if resp.status_code != 200:
@@ -322,11 +333,11 @@ def _run(search: dict, st: dict, full: bool, now: datetime) -> FetchResult:
             return FetchResult([], 0, 200, False)
         results.append(nxt)
 
-    listings, seen = [], set()
+    listings, listed_ids = [], set()
     for pg in results:   # Wohnung kann beim Blättern verrutschen: erstes Vorkommen gewinnt
         for l in pg.listings:
-            if l["id"] not in seen:
-                seen.add(l["id"])
+            if l["id"] not in listed_ids:
+                listed_ids.add(l["id"])
                 listings.append(l)
     raw = sum(pg.raw_count for pg in results)
     ids = {l["id"] for l in listings}

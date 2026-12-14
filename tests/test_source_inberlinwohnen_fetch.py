@@ -13,7 +13,7 @@ class Portal:
         self.items, self.per_page, self.calls, self.fail = items, per_page, [], {}
     def get(self, url, params=None, **kw):
         n = params["page"]; self.calls.append(n)
-        assert kw["timeout"] == 30 and url == ibw.URL
+        assert kw["timeout"] == (10, 30) and url == ibw.URL
         if n in self.fail:
             return self.fail[n]
         chunk = self.items[(n - 1) * self.per_page: n * self.per_page]
@@ -161,3 +161,55 @@ def test_backoff_after_failure_on_page_one(env):
     assert ibw.fetch(S).outcome == "error"
     p.fail.clear(); p.calls.clear()
     assert ibw.fetch(S).outcome == "ok" and p.calls == [1, 2]
+
+
+def test_odd_empty_response_does_not_shrink_remembered_matches(env):
+    p = env["portal"](stock(30))
+    assert ibw.fetch(S).present_ids == P(*range(1, 31))                    # voller Lauf
+    good = p.items
+    p.items = []                                                           # Portal meldet einmal leeren Bestand
+    r = ibw.fetch(S)
+    assert r.outcome == "ok" and r.present_ids == set()
+    p.items = good                                                         # Portal wieder normal
+    r = ibw.fetch(S)
+    assert p.calls[-2:] == [1, 2] and r.present_ids == P(*range(1, 31))    # auch Wohnungen jenseits Seite 1-2
+
+
+@pytest.fixture
+def mono(env, monkeypatch):
+    env["mono"] = 0.0
+    monkeypatch.setattr(ibw, "_monotonic", lambda: env["mono"])
+    return env
+
+def slow_down(env, monkeypatch, seconds):
+    orig = ibw.requests.get
+    def slow(*a, **k):
+        env["mono"] += seconds
+        return orig(*a, **k)
+    monkeypatch.setattr(ibw.requests, "get", slow)
+
+def test_full_run_over_budget_fails_like_any_failed_full_run(mono, monkeypatch):
+    p = mono["portal"](stock(35))
+    slow_down(mono, monkeypatch, 400)                                      # Seite 3 beginnt nach 800 s
+    r = ibw.fetch(S)
+    assert r.outcome == "error" and "voller Lauf zu langsam" in r.error and "3" in r.error and "4" in r.error
+    assert r.listings == [] and r.present_ids is None and p.calls == [1, 2]
+    p.calls.clear(); mono["now"] = T0 + timedelta(minutes=5)
+    assert ibw.fetch(S).outcome == "ok" and p.calls == [1, 2]              # normaler Lauf dazwischen
+    p.calls.clear(); mono["now"] = T0 + timedelta(seconds=ibw.FULL_RETRY_SECONDS)
+    mono["mono"] = 0.0; monkeypatch.setattr(ibw.requests, "get", p.get)
+    assert ibw.fetch(S).outcome == "ok" and p.calls == [1, 2, 3, 4]        # neuer voller Versuch
+
+def test_normal_run_ignores_the_budget(mono, monkeypatch):
+    p = mono["portal"](stock(35)); ibw.fetch(S); p.calls.clear()
+    slow_down(mono, monkeypatch, 10_000)
+    r = ibw.fetch(S)
+    assert r.outcome == "ok" and p.calls == [1, 2]
+
+def test_full_run_logs_progress_every_ten_pages(env, caplog):
+    import logging
+    env["portal"](stock(30), per_page=2)                                   # 15 Seiten
+    with caplog.at_level(logging.INFO):
+        assert ibw.fetch(S).outcome == "ok"
+    msgs = [m for m in caplog.messages if "voller Lauf: Seite" in m]
+    assert msgs == ["[inberlinwohnen] [L] voller Lauf: Seite 10/15"]

@@ -11,6 +11,9 @@ from collector.matching import match_key
     ("inberlinwohnen-25533", "https://www.gesobau.de/?immo_ref=10-00919", "inberlinwohnen-25533"),
     ("inberlinwohnen-25536", "https://www.degewo.de/de/properties/W1300-42001-0195-0503.html", "inberlinwohnen-25536"),
     ("123456", "https://www.kleinanzeigen.de/s-anzeige/titel/123456-203-3491", "123456"),
+    # Portal verlinkt nur eine allgemeine Anbieterseite (kein Objektsegment mit Ziffer) -> ID
+    ("inberlinwohnen-3", "https://www.gewobag.de/fuer-mietinteressentinnen/mietangebote/", "inberlinwohnen-3"),
+    ("inberlinwohnen-4", "https://www.howoge.de/wohnungen-gewerbe/wohnungssuche.html", "inberlinwohnen-4"),
     # kein Pfadsegment / kaputte URL / leer -> ID
     ("howoge-1", "https://www.howoge.de/", "howoge-1"),
     ("howoge-2", "", "howoge-2"),
