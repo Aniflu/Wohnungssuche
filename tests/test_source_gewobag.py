@@ -1,11 +1,12 @@
 # Fixtures aufgenommen am 2026-12-14 (gewobag.de, Suche zimmer_von=3 ohne Bezirksfilter, da die
 # Standardsuche mit Bezirken nur 1 Treffer hatte; leere Seite: zimmer_von=9):
 # Jeweils nur das Formular form.rental-form plus bis zu 3 article.gw-offer, ohne Skripte/Styles.
+import logging
 from pathlib import Path
 
 import pytest
 import requests
-from conftest import FakeResponse, raises
+from conftest import FakeResponse, capture_get, raises
 
 from collector.sources import SOURCES, base, gewobag
 
@@ -21,7 +22,6 @@ def test_registry_and_constants():
     assert SOURCES["gewobag"] is gewobag
     assert gewobag.NAME == "gewobag" and gewobag.INVENTORY_MODE == "complete"
     assert gewobag.PAGE_MARKER == "form.rental-form" and gewobag.MAX_PAGES == 10
-    assert not hasattr(gewobag, "check_alive")
 
 
 def test_build_url():
@@ -93,9 +93,69 @@ def test_fetch_follows_pagination(monkeypatch):
 
 def test_fetch_stops_at_max_pages(monkeypatch):
     page = RESULTS.replace("</body>", NEXT_LINK + "</body>")
-    calls, _ = _pager(monkeypatch, [FakeResponse(200, page)] * 20)
+    calls, sleeps = _pager(monkeypatch, [FakeResponse(200, page)] * 20)
     r = gewobag.fetch(SEARCH)
-    assert len(calls) == gewobag.MAX_PAGES and r.outcome == "ok"
+    assert len(calls) == gewobag.MAX_PAGES and r.outcome == "suspect" and not r.page_ok
+    assert len(sleeps) == gewobag.MAX_PAGES - 1
+
+
+def test_max_pages_with_next_link_warns(monkeypatch, caplog):
+    page = RESULTS.replace("</body>", NEXT_LINK + "</body>")
+    _pager(monkeypatch, [FakeResponse(200, page)] * 20)
+    with caplog.at_level(logging.WARNING):
+        gewobag.fetch(SEARCH)
+    assert "mehr als 10 Seiten" in caplog.text
+
+
+def test_exactly_max_pages_without_next_link_is_ok(monkeypatch):
+    page = RESULTS.replace("</body>", NEXT_LINK + "</body>")
+    calls, sleeps = _pager(monkeypatch, [FakeResponse(200, page)] * 9 + [FakeResponse(200, RESULTS)])
+    r = gewobag.fetch(SEARCH)
+    assert len(calls) == 10 and r.outcome == "ok" and len(sleeps) == 9
+
+
+def _break_cards(text, n):
+    """Macht die ersten n Karten unlesbar (Link entfernt)."""
+    return text.replace("read-more-link", "weg-link", n)
+
+
+def test_cards_without_any_readable_one_is_not_ok(caplog):
+    broken = RESULTS.replace("read-more-link", "weg-link")
+    with caplog.at_level(logging.WARNING):
+        listings, raw, ok = gewobag.parse(broken, SEARCH)
+    assert (listings, raw, ok) == ([], 0, False)
+    assert "3 Karten" in caplog.text and "nicht lesbar" in caplog.text
+
+
+def test_some_unreadable_cards_warn_once_but_ok(caplog):
+    broken = _break_cards(RESULTS, 1)
+    with caplog.at_level(logging.WARNING):
+        listings, raw, ok = gewobag.parse(broken, SEARCH)
+    assert ok and raw == len(listings) == 2
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "1 Karten nicht lesbar" in warnings[0].getMessage()
+
+
+def test_check_alive(monkeypatch):
+    listing = {"url": "https://www.gewobag.de/x/"}
+    seen = capture_get(monkeypatch, gewobag, 200, '<div class="angebot-image">')
+    assert gewobag.check_alive(listing) == "alive"
+    assert seen["calls"] == 1 and seen["url"] == listing["url"]
+    assert seen["kwargs"]["timeout"] == 20 and seen["kwargs"]["headers"] == gewobag.HEADERS
+    capture_get(monkeypatch, gewobag, 404, "")
+    assert gewobag.check_alive(listing) == "gone"
+    capture_get(monkeypatch, gewobag, 200, "<html>Wartung</html>")
+    assert gewobag.check_alive(listing) == "unknown"
+    capture_get(monkeypatch, gewobag, 500, '<div class="angebot-image">')
+    assert gewobag.check_alive(listing) == "unknown"
+
+
+def test_check_alive_exceptions_are_unknown(monkeypatch):
+    monkeypatch.setattr(gewobag.requests, "get", raises(requests.ConnectionError("weg")))
+    assert gewobag.check_alive({"url": "https://x/"}) == "unknown"
+    monkeypatch.setattr(gewobag.requests, "get", raises(RuntimeError("kaputt")))
+    assert gewobag.check_alive({"url": "https://x/"}) == "unknown"
+    assert gewobag.check_alive({}) == "unknown"
 
 
 def test_fetch_stops_on_empty_page(monkeypatch):

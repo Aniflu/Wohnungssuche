@@ -77,22 +77,30 @@ def parse(text: str, search: dict) -> tuple[list, int, bool]:
     max_rooms = search.get("max_rooms", 99)
     wbs = search.get("wbs")
     listings = []
+    readable = 0
+    unreadable = 0
     for obj in objects:
         try:
             if not isinstance(obj, dict) or obj.get("uid") is None:
-                continue
+                raise ValueError("uid fehlt")
             rooms = obj.get("rooms")
             if rooms is None:
-                continue
+                raise ValueError("rooms fehlt")
             rooms = float(rooms)
-            if not (min_rooms <= rooms <= max_rooms):
-                continue
-            if not _wbs_matches(obj, wbs):
-                continue
-            listings.append(_to_listing(obj, search))
+            listing = _to_listing(obj, search)
         except Exception as e:
-            log.debug(f"[{NAME}] Fehler beim Parsen eines HOWOGE-Inserats: {e}")
+            unreadable += 1
+            log.debug(f"[{NAME}] Objekt nicht lesbar: {e}")
             continue
+        readable += 1
+        if min_rooms <= rooms <= max_rooms and _wbs_matches(obj, wbs):
+            listings.append(listing)
+    name = search.get("name")
+    if unreadable:
+        log.warning(f"[{NAME}] [{name}] {unreadable} Objekte nicht lesbar")
+    if objects and not readable:
+        log.warning(f"[{NAME}] [{name}] {len(objects)} Objekte, aber keines lesbar – Formatwechsel?")
+        return [], 0, False
     return listings, len(objects), True
 
 

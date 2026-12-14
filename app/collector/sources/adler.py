@@ -7,6 +7,7 @@ der Bestand still leergeräumt."""
 
 import logging
 import re
+from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
@@ -82,7 +83,7 @@ def _to_listing(card, search: dict) -> tuple[dict, str, float | None]:
         "price": f"{price_num.group(0)} €" if price_num else "",
         "location": f"{street}, {plz_cell}",
         "description": ", ".join(parts),
-        "url": ORIGIN + link["href"],
+        "url": urljoin(ORIGIN, link["href"]),
         "image": image,
         "search_name": search.get("name", ""),
     }
@@ -112,6 +113,8 @@ def parse_page(text: str, search: dict) -> tuple[list, set, int, bool]:
                 raise ValueError("data-object-id fehlt")
             # Sobald die ID bekannt ist, gilt das Inserat als vorhanden – auch
             # wenn der Rest der Karte nicht lesbar ist.
+            if f"{NAME}-{object_id}" in present:
+                continue  # dieselbe Karte zweimal in der Seite
             present.add(f"{NAME}-{object_id}")
             listing, plz, rooms = _to_listing(card, search)
         except Exception as e:

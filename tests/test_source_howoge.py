@@ -1,6 +1,7 @@
 # Fixture aufgenommen am 2026-12-14 (howoge.de, immoList mit kiez=[Friedrichshain-Kreuzberg, Mitte,
 # Pankow], wbs=nein): 4 Objekte (rooms 2, 3, 3, 3); nur der Schlüssel "immoobjects" wurde behalten.
 import json
+import logging
 from pathlib import Path
 
 import requests
@@ -118,3 +119,27 @@ def test_kiez_as_string_and_fetch_errors_never_raise(monkeypatch):
     monkeypatch.setattr(howoge.requests, "get", returns(status=503))
     res = howoge.fetch(SEARCH)
     assert (res.error, res.http_status, res.outcome) == ("HTTP 503", 503, "error")
+
+
+def test_all_objects_unreadable_is_not_ok(caplog):
+    text = json.dumps({"immoobjects": [{"rooms": 3}, {"uid": None, "rooms": 3}]})
+    with caplog.at_level(logging.WARNING):
+        assert howoge.parse(text, SEARCH) == ([], 0, False)
+    assert "2 Objekte nicht lesbar" in caplog.text
+
+
+def test_some_unreadable_objects_warn_once_but_ok(caplog):
+    text = json.dumps({"immoobjects": [{"uid": 1, "rooms": 3}, {"rooms": 3}, {"uid": 2, "rooms": 3}, "x"]})
+    with caplog.at_level(logging.WARNING):
+        listings, raw, ok = howoge.parse(text, SEARCH)
+    assert ok and raw == 4 and len(listings) == 2
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "2 Objekte nicht lesbar" in warnings[0].getMessage()
+
+
+def test_objects_filtered_by_rooms_or_wbs_count_as_readable():
+    objs = [{"uid": 1, "rooms": 1, "wbs": "ja"}, {"uid": 2, "rooms": 1, "wbs": "ja"}]
+    listings, raw, ok = howoge.parse(json.dumps({"immoobjects": objs}), {**SEARCH, "min_rooms": 3})
+    assert (listings, raw, ok) == ([], 2, True)
+    listings, raw, ok = howoge.parse(json.dumps({"immoobjects": objs}), {**SEARCH, "wbs": "nein"})
+    assert (listings, raw, ok) == ([], 2, True)

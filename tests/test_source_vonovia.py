@@ -206,3 +206,12 @@ def test_unreadable_rental_with_known_id_stays_present(caplog):
             entries, vonovia.BRAND, {"name": "t"})
     assert unreadable == 2 and raw_count == 1
     assert present == {f"vonovia-{e['wrk_id']}" for e in entries}
+
+
+def test_null_address_parts_do_not_become_none_text():
+    entry = {**load("vonovia_list.json")["results"][0], "strasse": None, "plz": None, "ort": None}
+    l = vonovia_api._to_listing(entry, vonovia.BRAND, {"name": "V"})
+    assert "None" not in l["location"]
+    entry["strasse"], entry["plz"], entry["ort"] = "Weg 1", "10965", None
+    l = vonovia_api._to_listing(entry, vonovia.BRAND, {"name": "V"})
+    assert l["location"] == "Weg 1, 10965" and "None" not in l["location"]

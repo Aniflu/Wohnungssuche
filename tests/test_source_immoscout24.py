@@ -185,3 +185,17 @@ def test_check_alive(monkeypatch, status, text, expected):
 def test_check_alive_network_error_is_unknown(monkeypatch):
     monkeypatch.setattr(immoscout24.requests, "get", raises(requests.ConnectionError("down")))
     assert immoscout24.check_alive({"id": "immoscout24-1"}) == "unknown"
+
+
+def test_other_entry_types_are_skipped_silently(caplog):
+    text = ('{"totalResults": 3, "resultListItems": [{"type": "AD_BANNER"}, {"type": "PROMO", "item": {}}, '
+            '{"type": "EXPOSE_RESULT", "item": {"id": "5", "address": {"line": "10115 Berlin"}}}]}')
+    with caplog.at_level(logging.WARNING):
+        listings, raw, ok = immoscout24.parse(text, ALL)
+    assert ok and raw == 1 and len(listings) == 1
+    assert "nicht lesbar" not in caplog.text
+
+
+def test_only_other_entry_types_is_not_ok():
+    text = '{"totalResults": 2, "resultListItems": [{"type": "AD_BANNER"}, {"type": "PROMO"}]}'
+    assert immoscout24.parse(text, ALL) == ([], 0, False)

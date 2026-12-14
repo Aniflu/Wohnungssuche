@@ -119,8 +119,10 @@ def parse(text: str, search: dict) -> tuple[list, int, bool]:
     unreadable = 0
     for entry in entries:
         try:
-            if not isinstance(entry, dict) or entry.get("type") != "EXPOSE_RESULT":
-                raise ValueError("kein Inserat")
+            if isinstance(entry, dict) and entry.get("type") != "EXPOSE_RESULT":
+                continue  # Werbung o. Ä.: weder lesbar noch unlesbar
+            if not isinstance(entry, dict):
+                raise ValueError("kein Objekt")
             item = entry.get("item")
             if not isinstance(item, dict) or not item.get("id"):
                 raise ValueError("id fehlt")

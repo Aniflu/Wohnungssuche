@@ -89,3 +89,19 @@ def test_counter_compared_to_present_not_cards():
     # Eine Karte ohne ID: 13 Karten, Zähler 13, aber nur 12 bekannte IDs
     html = re.sub(r' data-object-id="[^"]*"', "", HTML, count=1)
     assert adler.parse_page(html, {"name": "A"})[3] is False
+
+
+def test_absolute_href_is_not_prefixed_twice():
+    html = HTML.replace('<a href="/expose?', '<a href="https://www.adler-group.com/expose?', 1)
+    listings, _, _, ok = adler.parse_page(html, {"name": "A", "plz": ["13125"], "min_rooms": 3})
+    assert ok and listings[0]["url"].startswith("https://www.adler-group.com/expose?")
+    assert listings[0]["url"].count("https://") == 1
+
+
+def test_duplicate_object_id_yields_one_listing():
+    card = re.search(r'<div class="col-12 col-md-6 single-object[^>]*data-object-id="639".*?(?=<div class="col-12 col-md-6 single-object)', HTML, re.S)
+    assert card, "Karte 639 nicht gefunden"
+    html = HTML.replace(card.group(0), card.group(0) * 2, 1)
+    listings, present, raw, _ = adler.parse_page(html, {"name": "A", "plz": ["13125"], "min_rooms": 3})
+    assert [l["id"] for l in listings].count("adler-639") == 1
+    assert raw == 13 and len(present) == 13

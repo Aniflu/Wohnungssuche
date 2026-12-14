@@ -60,13 +60,19 @@ def _format_description(rooms, size) -> str:
     return ", ".join(parts)
 
 
+def _format_location(entry: dict) -> str:
+    """"Straße, PLZ Ort"; fehlende/null-Teile entfallen (kein Text "None")."""
+    plz_ort = " ".join(str(p).strip() for p in (entry.get("plz"), entry.get("ort")) if p)
+    return ", ".join(p for p in ((entry.get("strasse") or "").strip(), plz_ort) if p)
+
+
 def _to_listing(entry: dict, brand: Brand, search: dict) -> dict:
     return {
         "id": f"{brand.name}-{entry['wrk_id']}",
         "source": brand.name,
         "title": (entry.get("titel") or "").strip(),
         "price": _format_price(entry.get("preis")),
-        "location": f"{entry.get('strasse', '')}, {entry.get('plz', '')} {entry.get('ort', '')}",
+        "location": _format_location(entry),
         "description": _format_description(entry.get("anzahl_zimmer"), entry.get("groesse")),
         "url": f"{brand.detail_base}/{entry['slug']}",
         "image": entry.get("preview_img_url") or "",

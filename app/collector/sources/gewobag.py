@@ -56,15 +56,18 @@ def build_url(search: dict) -> str:
     return f"{BASE_URL}?{urlencode(params, doseq=True)}"
 
 
-def _parse_cards(soup: BeautifulSoup, search_name: str) -> list:
+def _parse_cards(soup: BeautifulSoup, search_name: str) -> tuple[list, int]:
+    """Liest die Karten. Gibt (Inserate, Anzahl Karten auf der Seite) zurück."""
     results = []
+    articles = soup.select("article.gw-offer")
+    unreadable = 0
 
-    for art in soup.select("article.gw-offer"):
+    for art in articles:
         try:
             link_el = art.select_one("a.read-more-link[href]")
             href = link_el.get("href", "") if link_el else ""
             if not href:
-                continue
+                raise ValueError("Link fehlt")
 
             slug = href.rstrip("/").rsplit("/", 1)[-1]
 
@@ -111,10 +114,13 @@ def _parse_cards(soup: BeautifulSoup, search_name: str) -> list:
             })
 
         except Exception as e:
-            log.debug(f"[{NAME}] Fehler beim Parsen eines Gewobag-Inserats: {e}")
+            unreadable += 1
+            log.debug(f"[{NAME}] Karte nicht lesbar: {e}")
             continue
 
-    return results
+    if unreadable:
+        log.warning(f"[{NAME}] {unreadable} Karten nicht lesbar")
+    return results, len(articles)
 
 
 def _is_excluded(listing: dict, keywords: list) -> bool:
@@ -127,8 +133,11 @@ def _parse_page(text: str, search: dict) -> tuple[list, int, bool, str]:
     soup = BeautifulSoup(text, "html.parser")
     if soup.select_one(PAGE_MARKER) is None:
         return [], 0, False, ""
-    listings = _parse_cards(soup, search.get("name", ""))
+    listings, card_count = _parse_cards(soup, search.get("name", ""))
     raw_count = len(listings)
+    if card_count and not listings:
+        log.warning(f"[{NAME}] {card_count} Karten, aber keine lesbar – Formatwechsel?")
+        return [], 0, False, ""
 
     exclude_keywords = search.get("exclude_keywords", [])
     if exclude_keywords:
@@ -177,6 +186,13 @@ def fetch(search: dict) -> FetchResult:
 
             if raw_count == 0 or not next_url:
                 break
+            if page_num == MAX_PAGES:
+                log.warning(
+                    f"[{NAME}] [{name}] mehr als {MAX_PAGES} Seiten – "
+                    "Liste abgeschnitten, Lauf gilt nicht als vollständig"
+                )
+                page_ok = False
+                break
             url = next_url
             time.sleep(2)
 
@@ -185,3 +201,20 @@ def fetch(search: dict) -> FetchResult:
     except Exception as e:
         log.warning(f"[{NAME}] [{name}] Abruf fehlgeschlagen: {e}")
         return FetchResult.failed(f"{type(e).__name__}: {e}")
+
+
+def check_alive(listing: dict) -> str:
+    """Prüft, ob ein Gewobag-Inserat noch online ist. Rückgabe: "alive",
+    "gone" oder "unknown". Entfernte Angebote antworten mit 404; `angebot-image`
+    steht nur auf der Einzelseite, nicht in der Suche. Alles andere (andere
+    Status, Fehler, Seite ohne Merkmal) ist "unknown" – nie als weg werten."""
+    try:
+        resp = requests.get(listing["url"], headers=HEADERS, timeout=20)
+        if resp.status_code == 404:
+            return "gone"
+        if resp.status_code == 200 and 'class="angebot-image"' in resp.text:
+            return "alive"
+        return "unknown"
+    except Exception as e:
+        log.debug(f"[{NAME}] Unklar bei {listing.get('url')}: {e}")
+        return "unknown"
