@@ -23,7 +23,12 @@ def apply_complete_cycle(store, source: str, results: list, now: datetime) -> li
     """Zählt einen Zyklus als "Inserat fehlt" nur, wenn jede Suche ok war."""
     if any(r.outcome != "ok" for r in results):
         return []
-    present = {item["id"] for r in results for item in r.listings}
+    present: set[str] = set()
+    for r in results:
+        if r.present_ids is not None:
+            present |= r.present_ids
+        else:
+            present |= {item["id"] for item in r.listings}
     gone = store.mark_missing(source, present, now)
     for listing_id in gone:
         log.info("[%s] Inserat verschwunden (Suchergebnisse): %s", source, listing_id)

@@ -18,6 +18,9 @@ class FetchResult:
     http_status: int | None
     page_ok: bool
     error: str | None = None
+    # Alle IDs, die die Quelle als vorhanden meldet, auch ohne sie geholt zu haben.
+    # None = nur die geholten listings zählen.
+    present_ids: set[str] | None = None
 
     @property
     def outcome(self) -> str:

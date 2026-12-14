@@ -247,3 +247,33 @@ def test_log_lines_carry_source_prefix(store, caplog):
     assert any(l.startswith("[howoge] Inserat verschwunden") for l in lines)
     assert any(l.startswith("[gewobag] Housekeeping unzuverlässig") for l in lines)
     assert all(l.startswith("[") for l in lines)
+
+
+def test_present_ids_protect_listings_not_in_the_fetched_pages(store):
+    store_howoge(store, "a", "b")
+    r = FetchResult([listing(id="a", source="howoge")], 1, 200, True, present_ids={"a", "b"})
+    assert apply_complete_cycle(store, "howoge", [r], t(1)) == []
+    assert apply_complete_cycle(store, "howoge", [r], t(2)) == []
+
+
+def test_id_leaving_present_ids_is_gone_after_two_cycles(store):
+    store_howoge(store, "a", "b")
+    r = FetchResult([listing(id="a", source="howoge"), listing(id="b", source="howoge")],
+                    2, 200, True, present_ids={"a"})       # b steht auf der Seite, aber nicht in der ID-Liste
+    assert apply_complete_cycle(store, "howoge", [r], t(1)) == []
+    assert apply_complete_cycle(store, "howoge", [r], t(2)) == ["b"]
+
+
+def test_empty_present_ids_is_not_treated_as_missing_field(store):
+    store_howoge(store, "a")
+    r = FetchResult([listing(id="a", source="howoge")], 1, 200, True, present_ids=set())
+    apply_complete_cycle(store, "howoge", [r], t(1))
+    assert apply_complete_cycle(store, "howoge", [r], t(2)) == ["a"]
+
+
+def test_results_with_and_without_present_ids_are_united(store):
+    store_howoge(store, "a", "b", "c")
+    r1 = FetchResult([], 0, 200, True, present_ids={"a"})
+    r2 = ok("b")
+    apply_complete_cycle(store, "howoge", [r1, r2], t(1))
+    assert apply_complete_cycle(store, "howoge", [r1, r2], t(2)) == ["c"]
