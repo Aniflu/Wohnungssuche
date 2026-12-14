@@ -720,18 +720,22 @@ async function loadConfig(source = 'kleinanzeigen') {
 }
 
 async function saveConfig(source = 'kleinanzeigen') {
+  const val = document.getElementById(configElId(source)).value;
+  let cfg;
   try {
-    const val = document.getElementById(configElId(source)).value;
-    const cfg = JSON.parse(val);
-    const r = await fetch('/api/config?source=' + source, {
+    cfg = JSON.parse(val);
+  } catch(e) { alert('Ungültiges JSON: ' + e.message); return; }
+  let r;
+  try {
+    r = await fetch('/api/config?source=' + source, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cfg),
     });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok) { alert('Nicht gespeichert: ' + (body.error || r.status)); return; }
-    alert('✓ Gespeichert!');
-  } catch(e) { alert('Ungültiges JSON: ' + e.message); }
+  } catch(e) { alert('Speichern fehlgeschlagen: ' + e.message); return; }
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) { alert('Nicht gespeichert: ' + (body.error || r.status)); return; }
+  alert('✓ Gespeichert!');
 }
 
 // ── Log ────────────────────────────────────────────────

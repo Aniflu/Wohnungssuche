@@ -283,3 +283,13 @@ def test_health_flags_idle_source_and_source_without_searches(tmp_path, client):
     assert data["howoge"]["problems"][0]["kind"] == "fetch"
     assert data["howoge"]["problems"][0]["detail"].startswith("Seit ")
     assert data["vonovia"]["healthy"] is True
+
+
+def test_index_save_config_reports_each_failure_kind(client):
+    html = client.get("/").get_data(as_text=True)
+    start = html.index("async function saveConfig(")
+    body = html[start:html.index("// ── Log", start)]
+    assert "Ungültiges JSON: " in body
+    assert "Speichern fehlgeschlagen: " in body
+    assert "Nicht gespeichert: " in body
+    assert body.index("Ungültiges JSON") < body.index("Speichern fehlgeschlagen") < body.index("Nicht gespeichert")
