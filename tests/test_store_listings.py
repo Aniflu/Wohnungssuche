@@ -87,6 +87,22 @@ def test_listing_refound_while_keep_fn_runs_is_not_clobbered(store):
     assert len(store.active_listings("howoge")) == 1
 
 
+def test_listing_seen_during_check_window_is_not_touched(store):
+    def keep(row):
+        store._conn.execute("UPDATE listings SET last_seen_at=? WHERE id=?",
+                            (T3.isoformat(), row["id"]))
+        return False
+    assert _missing_twice(store, keep) == []
+    (row,) = store.active_listings("howoge")
+    assert row["missed_runs"] == 1 and row["last_seen_at"] == T3.isoformat()
+
+
+def test_keep_fn_none_leaves_row_at_threshold(store):
+    assert _missing_twice(store, lambda row: None) == []
+    (row,) = store.active_listings("howoge")
+    assert row["missed_runs"] == 1
+
+
 def test_mark_missing_only_touches_its_source(store):
     store.upsert_listings([listing()], T0)
     store.mark_missing("howoge", set(), T1); store.mark_missing("howoge", set(), T2)

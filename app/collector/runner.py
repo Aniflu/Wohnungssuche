@@ -108,7 +108,8 @@ class Runner:
             if module.INVENTORY_MODE == "complete":
                 presence.apply_complete_cycle(
                     self.store, name, results, self.now_fn(),
-                    check_alive=getattr(module, "check_alive", None))
+                    check_alive=getattr(module, "check_alive", None),
+                    sleep_fn=self.sleep_fn)
         finally:
             # Auch bei Fehlern einplanen, sonst wird die Quelle alle 30 s abgerufen
             end = self.now_fn()

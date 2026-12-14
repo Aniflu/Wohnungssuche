@@ -21,11 +21,12 @@ MAX_UNKNOWN_IN_A_ROW = 5  # so viele Prüfungen in Folge ohne Antwort: vermutlic
 
 
 MAX_GONE_SHARE = 0.3       # Bremse: mehr als dieser Anteil auf einmal weg -> Verdacht auf Sperre
+MAX_PAGE_CHECKS_PER_CYCLE = 5  # Einzelseiten-Prüfungen je Zyklus; der Rest folgt im nächsten
 MIN_GONE_FOR_BRAKE = 3     # ...aber nur ab dieser Anzahl (kleine Bestände dürfen schrumpfen)
 
 
 def apply_complete_cycle(store, source: str, results: list, now: datetime,
-                         check_alive=None) -> list[str]:
+                         check_alive=None, sleep_fn=time.sleep) -> list[str]:
     """Zählt einen Zyklus als "Inserat fehlt" nur, wenn jede Suche ok war.
 
     Mit `check_alive` wird ein Inserat an der Schwelle erst dann weg, wenn
@@ -41,7 +42,15 @@ def apply_complete_cycle(store, source: str, results: list, now: datetime,
             present |= {item["id"] for item in r.listings}
     keep_fn = None
     if check_alive is not None:
+        checks = 0
+
         def keep_fn(row):
+            nonlocal checks
+            if checks >= MAX_PAGE_CHECKS_PER_CYCLE:
+                return None  # über der Obergrenze: unberührt lassen, später prüfen
+            if checks:
+                sleep_fn(PAUSE_SECONDS)
+            checks += 1
             return _status(check_alive, row) != "gone"
     gone = store.mark_missing(source, present, now, keep_fn=keep_fn)
     for listing_id in gone:

@@ -371,7 +371,7 @@ def test_complete_source_with_check_alive_gets_it_passed(store):
     assert "gewobag-old" in {i["id"] for i in store.active_listings("gewobag")}
 
 
-def test_housekeeping_exception_still_sets_the_night_stamp(store, caplog):
+def test_housekeeping_exception_still_sets_the_night_stamp(store, caplog, monkeypatch):
     store.upsert_listings([listing(id="howoge-1", source="howoge")],
                           NIGHT_0300 - timedelta(minutes=10))
     clock = FakeClock(NIGHT_0300)
@@ -379,15 +379,23 @@ def test_housekeeping_exception_still_sets_the_night_stamp(store, caplog):
     runner = make(store, clock, [src], {"howoge": cfg()})
     def boom(*a, **k):
         raise RuntimeError("kaputt")
-    import collector.presence as presence
-    orig = presence.run_housekeeping
-    presence.run_housekeeping = boom
-    try:
-        runner.tick()
-    finally:
-        presence.run_housekeeping = orig
+    monkeypatch.setattr("collector.presence.run_housekeeping", boom)
+    runner.tick()
     assert store.get_state("howoge")["last_housekeeping_label"] == "2026-12-14"
     assert "kaputt" in caplog.text
     clock.now += timedelta(seconds=30)
     runner.tick()
     assert src.alive_calls == []
+
+
+def test_check_alive_and_sleep_are_passed_to_complete_cycle(store, monkeypatch):
+    seen = []
+    monkeypatch.setattr("collector.presence.apply_complete_cycle",
+                        lambda *a, **k: seen.append(k))
+    clock = FakeClock(DAY)
+    with_alive = fake_source("gewobag", "complete", [ok("gewobag-1", source="gewobag")], alive="alive")
+    without = fake_source("howoge", "complete", [ok("howoge-1")])
+    make(store, clock, [with_alive, without],
+         {"gewobag": cfg(), "howoge": cfg()}).tick()
+    assert sorted((k["check_alive"] is None) for k in seen) == [False, True]
+    assert all(k["sleep_fn"] == clock.sleep for k in seen)

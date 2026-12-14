@@ -195,11 +195,12 @@ class Store:
         `keep_fn(row)` (optional) wird für Inserate an der Schwelle gefragt und
         läuft bewusst außerhalb jeder Transaktion (kann Netzwerk sein, das
         Dashboard teilt sich die Datei). True: Inserat bleibt, Zähler auf 0.
+        None: nicht geprüft, Zeile bleibt unverändert an der Schwelle.
         Geschrieben wird nur, wenn die Zeile seither unverändert ist.
         """
         with self._tx() as c:
             rows = c.execute(
-                "SELECT id, url, source, missed_runs FROM listings "
+                "SELECT id, url, source, missed_runs, last_seen_at FROM listings "
                 "WHERE source = ? AND status = 'active'", (source,)).fetchall()
         missing = [dict(r) for r in rows if r["id"] not in present_ids]
         at_threshold = {r["id"]: (keep_fn(r) if keep_fn else False)
@@ -209,6 +210,8 @@ class Store:
         with self._tx() as c:
             for row in missing:
                 missed = row["missed_runs"] + 1
+                if at_threshold.get(row["id"], False) is None:
+                    continue
                 if row["id"] in at_threshold and at_threshold[row["id"]]:
                     sql, args = "UPDATE listings SET missed_runs=0", ()
                     log.info("[%s] Inserat fehlt in der Suche, Einzelseite noch "
@@ -217,8 +220,10 @@ class Store:
                     sql, args = "UPDATE listings SET missed_runs=?, status='gone', gone_at=?", (missed, now.isoformat())
                 else:
                     sql, args = "UPDATE listings SET missed_runs=?", (missed,)
-                cur = c.execute(sql + " WHERE id=? AND status='active' AND missed_runs=?",
-                                (*args, row["id"], row["missed_runs"]))
+                cur = c.execute(sql + " WHERE id=? AND status='active' AND missed_runs=? "
+                                "AND last_seen_at=?",
+                                (*args, row["id"], row["missed_runs"],
+                                 row["last_seen_at"]))
                 if cur.rowcount and at_threshold.get(row["id"]) is False:
                     gone.append(row["id"])
         return gone

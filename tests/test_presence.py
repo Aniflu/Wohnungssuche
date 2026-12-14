@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from collector.presence import (MAX_GONE_SHARE, MAX_UNKNOWN_IN_A_ROW, MIN_GONE_FOR_BRAKE, PAUSE_SECONDS, apply_complete_cycle,
+from collector.presence import (MAX_GONE_SHARE, MAX_PAGE_CHECKS_PER_CYCLE, MAX_UNKNOWN_IN_A_ROW, MIN_GONE_FOR_BRAKE, PAUSE_SECONDS, apply_complete_cycle,
                                 run_housekeeping)
 from collector.sources.base import FetchResult
 from conftest import listing
@@ -366,3 +366,29 @@ def test_check_alive_unknown_or_raising_keeps(store):
     for i in (1, 2):
         assert apply_complete_cycle(store, "gewobag", [_gw_ok()], t(i), check) == []
     assert len(store.active_listings("gewobag")) == 2
+
+
+def _many(store, n):
+    store.upsert_listings([listing(id=f"gewobag-{i}", source="gewobag") for i in range(n)], T0)
+
+
+def test_page_checks_are_paced(store):
+    _many(store, 3)
+    sleeps = []
+    apply_complete_cycle(store, "gewobag", [_gw_ok()], t(1), lambda i: "alive", sleeps.append)
+    assert sleeps == []
+    apply_complete_cycle(store, "gewobag", [_gw_ok()], t(2), lambda i: "alive", sleeps.append)
+    assert sleeps == [PAUSE_SECONDS, PAUSE_SECONDS]
+
+
+def test_page_checks_per_cycle_are_capped(store):
+    _many(store, 7)
+    asked = []
+    def check(item):
+        asked.append(item["id"]); return "gone"
+    apply_complete_cycle(store, "gewobag", [_gw_ok()], t(1), check, lambda s: None)
+    gone = apply_complete_cycle(store, "gewobag", [_gw_ok()], t(2), check, lambda s: None)
+    assert len(asked) == MAX_PAGE_CHECKS_PER_CYCLE == len(gone)
+    assert len(store.active_listings("gewobag")) == 2
+    gone2 = apply_complete_cycle(store, "gewobag", [_gw_ok()], t(3), check, lambda s: None)
+    assert len(gone2) == 2 and store.active_listings("gewobag") == []
