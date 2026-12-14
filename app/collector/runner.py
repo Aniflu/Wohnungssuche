@@ -37,9 +37,12 @@ class Runner:
         now = self.now_fn()
         try:
             health.send_alerts(self.store, now)
+        except Exception:
+            log.exception("Fehler beim Senden der Alarme")
+        try:
             self.store.prune(now)
         except Exception:
-            log.exception("Fehler beim Abschluss des Takts (Alarme/Aufräumen)")
+            log.exception("Fehler beim Aufräumen")
 
     def _tick_source(self, name: str) -> None:
         now = self.now_fn()
@@ -78,19 +81,20 @@ class Runner:
     def run_cycle(self, name: str, s: dict) -> None:
         module = self.sources[name]
         results = []
-        searches = s["searches"]
-        for i, search in enumerate(searches):
-            if i:
-                self.sleep_fn(self.rng.uniform(*SEARCH_PAUSE))
-            results.append(self._run_search(name, module, search, s))
-        if module.INVENTORY_MODE == "complete":
-            for listing_id in presence.apply_complete_cycle(
-                    self.store, name, results, self.now_fn()):
-                log.info("[%s] Inserat verschwunden: %s", name, listing_id)
-        end = self.now_fn()
-        factor = 1 + self.rng.uniform(-INTERVAL_JITTER, INTERVAL_JITTER)
-        due = end + timedelta(seconds=s["interval"] * factor)
-        self.store.set_state(name, next_due_at=due.isoformat())
+        try:
+            for i, search in enumerate(s["searches"]):
+                if i:
+                    self.sleep_fn(self.rng.uniform(*SEARCH_PAUSE))
+                results.append(self._run_search(name, module, search, s))
+            if module.INVENTORY_MODE == "complete":
+                presence.apply_complete_cycle(self.store, name, results,
+                                              self.now_fn())
+        finally:
+            # Auch bei Fehlern einplanen, sonst wird die Quelle alle 30 s abgerufen
+            end = self.now_fn()
+            factor = 1 + self.rng.uniform(-INTERVAL_JITTER, INTERVAL_JITTER)
+            due = end + timedelta(seconds=s["interval"] * factor)
+            self.store.set_state(name, next_due_at=due.isoformat())
 
     def _run_search(self, name, module, search, s) -> FetchResult:
         label = search["name"]

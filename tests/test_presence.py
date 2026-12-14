@@ -234,3 +234,16 @@ def test_pause_between_controls_in_unreliable_run(store):
                          sleep_fn=sleeps.append)
     assert not r.reliable and r.checked == 2 and sleeps == [3]
     assert "unknown" in r.reason
+
+
+def test_log_lines_carry_source_prefix(store, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="collector.presence")
+    store.upsert_listings([listing(id="howoge-1", source="howoge")], T0)
+    for _ in range(2):
+        apply_complete_cycle(store, "howoge", [ok("howoge-2")], T0)
+    run_housekeeping(store, "gewobag", lambda i: "alive", NIGHT, Q)
+    lines = [r.getMessage() for r in caplog.records]
+    assert any(l.startswith("[howoge] Inserat verschwunden") for l in lines)
+    assert any(l.startswith("[gewobag] Housekeeping unzuverlässig") for l in lines)
+    assert all(l.startswith("[") for l in lines)

@@ -250,3 +250,25 @@ def test_run_forever_survives_a_failing_tick(store):
     with pytest.raises(Stop):
         runner.run_forever()
     assert len(ticks) == 2
+
+
+def test_failing_cycle_is_still_scheduled(store, monkeypatch):
+    clock = FakeClock(DAY)
+    a = fake_source("kleinanzeigen", results=[ok("kleinanzeigen-1", source="kleinanzeigen")])
+    b = fake_source("howoge", results=[ok("howoge-1")])
+    runner = make(store, clock, [a, b],
+                  {"kleinanzeigen": cfg(check_interval_seconds=600), "howoge": cfg()})
+    real = store.upsert_listings
+
+    def upsert(listings, now):
+        if listings and listings[0]["source"] == "kleinanzeigen":
+            raise RuntimeError("kaputtes Inserat")
+        return real(listings, now)
+    monkeypatch.setattr(store, "upsert_listings", upsert)
+    runner.tick()
+    assert b.calls == ["s1"]
+    due = datetime.fromisoformat(store.get_state("kleinanzeigen")["next_due_at"])
+    assert 600 * 0.7 <= (due - clock.now).total_seconds() <= 600 * 1.3
+    clock.now += timedelta(seconds=30)
+    runner.tick()
+    assert a.calls == ["s1"]

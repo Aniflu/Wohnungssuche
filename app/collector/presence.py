@@ -26,7 +26,7 @@ def apply_complete_cycle(store, source: str, results: list, now: datetime) -> li
     present = {item["id"] for r in results for item in r.listings}
     gone = store.mark_missing(source, present, now)
     for listing_id in gone:
-        log.info("Inserat verschwunden (Suchergebnisse): %s", listing_id)
+        log.info("[%s] Inserat verschwunden (Suchergebnisse): %s", source, listing_id)
     return gone
 
 
@@ -42,12 +42,12 @@ def _status(check_alive, item: dict) -> str:
     try:
         return check_alive(item)
     except Exception as exc:  # Prüfung darf nie zum Löschen führen
-        log.warning("Prüfung von %s fehlgeschlagen: %s", item["id"], exc)
+        log.warning("[%s] Prüfung von %s fehlgeschlagen: %s", item["source"], item["id"], exc)
         return "unknown"
 
 
 def _unreliable(store, source, checked, reason, now) -> HousekeepingResult:
-    log.warning("Housekeeping %s unzuverlässig, nichts wird entfernt: %s",
+    log.warning("[%s] Housekeeping unzuverlässig, nichts wird entfernt: %s",
                 source, reason)
     store.open_problem(source, "housekeeping", "", reason, now)
     return HousekeepingResult(False, checked, [], reason)
@@ -99,6 +99,6 @@ def run_housekeeping(store, source: str, check_alive, now: datetime,
             return _unreliable(store, source, checked, reason, now)
         store.mark_gone(gone, now)
         for listing_id in gone:
-            log.info("Inserat verschwunden (Einzelprüfung): %s", listing_id)
+            log.info("[%s] Inserat verschwunden (Einzelprüfung): %s", source, listing_id)
     store.close_problem(source, "housekeeping", "")
     return HousekeepingResult(True, checked, gone, None)
