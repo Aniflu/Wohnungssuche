@@ -58,3 +58,25 @@ def test_zusammenfassung_als_eine_info_zeile(caplog):
     assert len(infos) == 1
     assert "4 Inserate per Stichwort ausgeschlossen" in infos[0]
     assert "befristet ×2" in infos[0]
+
+
+def test_komposita_werden_weiter_ausgeschlossen():
+    assert excluded("Wohnung", "vollmöbliert") == "möbliert"
+    assert excluded("Wohnung", "teilmöbliert") == "möbliert"
+    assert excluded("Wohnung", "Wohnungsuntermiete") == "untermiete"
+    assert excluded("Wohnung", "Kurzzeitmiete") == "zeitmiete"
+    assert excluded("Wohnung", "Zwischenmieterin gesucht") == "zwischenmiete"
+
+
+def test_un_verneinung_bleibt():
+    assert excluded("Wohnung", "unbefristet") is None
+    assert excluded("Wohnung", "unmoebliert") is None
+    assert excluded("Wohnung", "unfurnished") is None
+
+
+def test_zusammenfassung_mit_quellen_praefix(caplog):
+    items = [{"title": "befristet", "description": ""}]
+    with caplog.at_level(logging.INFO, logger=filters.log.name):
+        filters.apply_keyword_filter(items, {}, label="immoscout24")
+    infos = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    assert infos[0].startswith("[immoscout24] 1 Inserate")

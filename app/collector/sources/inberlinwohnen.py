@@ -237,7 +237,7 @@ def parse_page(text: str, search: dict) -> Page:
         page.listings = filters.apply_keyword_filter(listings, {
             "exclude_keywords": search.get("exclude_keywords", []),
             "exclude_title_keywords": search.get("exclude_title_keywords", []),
-        })
+        }, label=NAME)
     except Exception as e:
         log.warning(f"[{NAME}] Seite nicht lesbar: {e}")
     return page

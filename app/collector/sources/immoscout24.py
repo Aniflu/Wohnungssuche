@@ -153,7 +153,7 @@ def parse(text: str, search: dict) -> tuple[list, int, bool]:
     listings = filters.apply_keyword_filter(candidates, {
         "exclude_keywords": search.get("exclude_keywords", DEFAULT_EXCLUDE_KEYWORDS_IS24),
         "exclude_title_keywords": search.get("exclude_title_keywords", []),
-    })
+    }, label=NAME)
     return listings, readable, page_ok
 
 

@@ -121,7 +121,7 @@ def parse_entries(entries: list, brand: Brand, search: dict) -> tuple[list, set,
     listings = filters.apply_keyword_filter(candidates, {
         "exclude_keywords": search.get("exclude_keywords", []),
         "exclude_title_keywords": search.get("exclude_title_keywords", []),
-    })
+    }, label=brand.name)
     return listings, present, readable, unreadable
 
 

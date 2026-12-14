@@ -189,7 +189,7 @@ def parse(text: str, search: dict) -> tuple[list, int, bool]:
     listings = _parse_cards(text, search.get("name", ""))
     raw_count = len(listings)
 
-    listings = apply_keyword_filter(listings, search)
+    listings = apply_keyword_filter(listings, search, label=NAME)
     max_km = search.get("max_distance_km")
     if max_km is not None:
         listings = [l for l in listings if _extract_km(l.get("location", "")) <= max_km]

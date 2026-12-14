@@ -139,7 +139,7 @@ def parse_page(text: str, search: dict) -> tuple[list, set, int, bool]:
     listings = filters.apply_keyword_filter(candidates, {
         "exclude_keywords": search.get("exclude_keywords", []),
         "exclude_title_keywords": search.get("exclude_title_keywords", []),
-    })
+    }, label=NAME)
     return listings, present, len(present), page_ok
 
 

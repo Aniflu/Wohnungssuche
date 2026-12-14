@@ -49,18 +49,17 @@ def _normalize(text: str) -> str:
 
 def _contains_keyword(keyword: str, text: str) -> bool:
     """Enthält der (normalisierte) Text das (normalisierte) Stichwort?
-    Beginnt das Stichwort mit einem Buchstaben, greift es nur am Wortanfang
-    ("unbefristet" trifft nicht "befristet"); Stichwörter mit führendem
-    Leerzeichen oder Ziffer bleiben reine Teilstring-Treffer. "in wg" trifft
-    nicht, wenn "-geeign"/" geeign" folgt (WG-geeignete Wohnung)."""
+    Ein Treffer direkt hinter der Verneinung "un" zählt nicht ("unbefristet",
+    "unmoebliert"); Komposita wie "vollmoebliert" oder "Wohnungsuntermiete"
+    greifen weiter. "in wg" trifft nicht, wenn "-geeign"/" geeign" folgt
+    (WG-geeignete Wohnung)."""
     start = text.find(keyword)
     while start != -1:
         end = start + len(keyword)
-        at_word_start = (not keyword[0].isalpha()
-                         or start == 0 or not text[start - 1].isalpha())
+        negated = text[:start].endswith("un")
         wg_geeignet = (keyword == "in wg"
                        and text.startswith(("-geeign", " geeign"), end))
-        if at_word_start and not wg_geeignet:
+        if not negated and not wg_geeignet:
             return True
         start = text.find(keyword, start + 1)
     return False
@@ -84,7 +83,7 @@ def matched_exclude_keyword(listing: dict, search: dict) -> str | None:
     return None
 
 
-def apply_keyword_filter(listings: list, search: dict) -> list:
+def apply_keyword_filter(listings: list, search: dict, label: str | None = None) -> list:
     """Entfernt WG-Zimmer, Zwischenmieten und Gesuche aus einer Trefferliste."""
     kept = []
     counts: dict[str, int] = {}
@@ -97,7 +96,8 @@ def apply_keyword_filter(listings: list, search: dict) -> list:
             kept.append(l)
     if counts:
         detail = ", ".join(f"{kw.strip()} ×{n}" for kw, n in counts.items())
-        log.info(f"{sum(counts.values())} Inserate per Stichwort ausgeschlossen: {detail}")
+        prefix = f"[{label}] " if label else ""
+        log.info(f"{prefix}{sum(counts.values())} Inserate per Stichwort ausgeschlossen: {detail}")
     return kept
 
 
