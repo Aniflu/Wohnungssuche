@@ -738,12 +738,14 @@ async function saveConfig(source = 'kleinanzeigen') {
   try {
     const val = document.getElementById(configElId(source)).value;
     const cfg = JSON.parse(val);
-    await fetch('/api/config?source=' + source, {
+    const r = await fetch('/api/config?source=' + source, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cfg),
     });
-    alert('✓ Gespeichert! Bitte Crawler-Service neu starten.');
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) { alert('Nicht gespeichert: ' + (body.error || r.status)); return; }
+    alert('✓ Gespeichert!');
   } catch(e) { alert('Ungültiges JSON: ' + e.message); }
 }
 

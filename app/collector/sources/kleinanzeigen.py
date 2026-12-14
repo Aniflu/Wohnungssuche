@@ -170,7 +170,7 @@ def _parse_cards(html: str, search_name: str) -> list:
             })
 
         except Exception as e:
-            log.debug(f"Fehler beim Parsen eines Inserats: {e}")
+            log.debug(f"[{NAME}] Fehler beim Parsen eines Inserats: {e}")
             continue
 
     return results
@@ -200,7 +200,7 @@ def fetch(search: dict) -> FetchResult:
     """Ruft eine Suche ab. Wirft nie: jeder Fehler wird zum FetchResult."""
     try:
         url = build_url(search)
-        log.info(f"[{search.get('name')}] Abrufe URL: {url}")
+        log.info(f"[{NAME}] [{search.get('name')}] Abrufe URL: {url}")
         # Bewusst eine frische Verbindung pro Request (requests.get, keine
         # Session): kleinanzeigen.de (Akamai Bot-Schutz) liefert bei einer
         # wiederverwendeten Session ab dem zweiten Request zuverlässig 0
@@ -208,19 +208,19 @@ def fetch(search: dict) -> FetchResult:
         # ohne echte Browser-JS-Ausführung als Bot markiert wird.
         resp = requests.get(url, headers=HEADERS, timeout=20)
         if resp.status_code != 200:
-            log.warning(f"[{search.get('name')}] HTTP {resp.status_code}")
+            log.warning(f"[{NAME}] [{search.get('name')}] HTTP {resp.status_code}")
             return FetchResult.failed(f"HTTP {resp.status_code}", http_status=resp.status_code)
         listings, raw_count, page_ok = parse(resp.text, search)
         if not page_ok:
             log.warning(
-                f"[{search.get('name')}] 0 Inserate aus der Antwort gelesen "
+                f"[{NAME}] [{search.get('name')}] 0 Inserate aus der Antwort gelesen "
                 f"(HTTP {resp.status_code}, {len(resp.text)} Zeichen) – "
                 f"Seitenlayout geändert oder Bot-Schutz?"
             )
-        log.info(f"[{search.get('name')}] {len(listings)}/{raw_count} Inserate nach Filtern")
+        log.info(f"[{NAME}] [{search.get('name')}] {len(listings)}/{raw_count} Inserate nach Filtern")
         return FetchResult(listings, raw_count, resp.status_code, page_ok)
     except Exception as e:
-        log.warning(f"[{search.get('name')}] Abruf fehlgeschlagen: {e}")
+        log.warning(f"[{NAME}] [{search.get('name')}] Abruf fehlgeschlagen: {e}")
         return FetchResult.failed(f"{type(e).__name__}: {e}")
 
 
@@ -250,13 +250,13 @@ def check_alive(listing: dict) -> str:
         # Frische Session aus demselben Grund wie in fetch().
         resp = requests.get(url, headers=headers, timeout=20, allow_redirects=True)
     except requests.exceptions.RequestException as e:
-        log.debug(f"Unklar (Netzwerkfehler) bei {url}: {e}")
+        log.debug(f"[{NAME}] Unklar (Netzwerkfehler) bei {url}: {e}")
         return "unknown"
 
     if resp.status_code == 404:
         return "gone"
     if resp.status_code != 200:
-        log.debug(f"Unklar (HTTP {resp.status_code}) bei {url}")
+        log.debug(f"[{NAME}] Unklar (HTTP {resp.status_code}) bei {url}")
         return "unknown"
 
     is_vip = "pagetype = 'vip'" in resp.text.lower() or 'pagetype = "vip"' in resp.text.lower()
@@ -265,5 +265,5 @@ def check_alive(listing: dict) -> str:
     if resp.history and not is_vip:
         return "gone"
 
-    log.debug(f"Unklar (kein eindeutiges Signal) bei {url}")
+    log.debug(f"[{NAME}] Unklar (kein eindeutiges Signal) bei {url}")
     return "unknown"

@@ -111,7 +111,7 @@ def _parse_cards(soup: BeautifulSoup, search_name: str) -> list:
             })
 
         except Exception as e:
-            log.debug(f"Fehler beim Parsen eines Gewobag-Inserats: {e}")
+            log.debug(f"[{NAME}] Fehler beim Parsen eines Gewobag-Inserats: {e}")
             continue
 
     return results
@@ -153,7 +153,7 @@ def fetch(search: dict) -> FetchResult:
     name = search.get("name")
     try:
         url = build_url(search)
-        log.info(f"[{name}] Abrufe URL: {url}")
+        log.info(f"[{NAME}] [{name}] Abrufe URL: {url}")
 
         all_listings = []
         total_raw = 0
@@ -161,13 +161,13 @@ def fetch(search: dict) -> FetchResult:
         for page_num in range(1, MAX_PAGES + 1):
             resp = requests.get(url, headers=HEADERS, timeout=20)
             if resp.status_code != 200:
-                log.warning(f"[{name}] HTTP {resp.status_code} auf Seite {page_num}")
+                log.warning(f"[{NAME}] [{name}] HTTP {resp.status_code} auf Seite {page_num}")
                 return FetchResult.failed(f"HTTP {resp.status_code}", http_status=resp.status_code)
 
             listings, raw_count, ok, next_url = _parse_page(resp.text, search)
             if not ok:
                 log.warning(
-                    f"[{name}] Seite {page_num} ohne Filterformular "
+                    f"[{NAME}] [{name}] Seite {page_num} ohne Filterformular "
                     f"({len(resp.text)} Zeichen) – Seitenlayout geändert?"
                 )
                 page_ok = False
@@ -180,8 +180,8 @@ def fetch(search: dict) -> FetchResult:
             url = next_url
             time.sleep(2)
 
-        log.info(f"[{name}] {len(all_listings)}/{total_raw} Inserate nach Filtern")
+        log.info(f"[{NAME}] [{name}] {len(all_listings)}/{total_raw} Inserate nach Filtern")
         return FetchResult(all_listings, total_raw, 200, page_ok)
     except Exception as e:
-        log.warning(f"[{name}] Abruf fehlgeschlagen: {e}")
+        log.warning(f"[{NAME}] [{name}] Abruf fehlgeschlagen: {e}")
         return FetchResult.failed(f"{type(e).__name__}: {e}")

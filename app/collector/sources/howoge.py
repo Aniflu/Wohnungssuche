@@ -74,7 +74,7 @@ def parse(text: str, search: dict) -> tuple[list, int, bool]:
                 continue
             listings.append(_to_listing(obj, search))
         except Exception as e:
-            log.debug(f"Fehler beim Parsen eines HOWOGE-Inserats: {e}")
+            log.debug(f"[{NAME}] Fehler beim Parsen eines HOWOGE-Inserats: {e}")
             continue
     return listings, len(objects), True
 
@@ -97,14 +97,14 @@ def fetch(search: dict) -> FetchResult:
 
         resp = requests.get(BASE_URL, params=params, headers=HEADERS, timeout=20)
         if resp.status_code != 200:
-            log.warning(f"[{name}] HTTP {resp.status_code}")
+            log.warning(f"[{NAME}] [{name}] HTTP {resp.status_code}")
             return FetchResult.failed(f"HTTP {resp.status_code}", http_status=resp.status_code)
 
         listings, raw_count, page_ok = parse(resp.text, search)
         if not page_ok:
-            log.warning(f"[{name}] Antwort ohne immoobjects-Liste ({len(resp.text)} Zeichen)")
-        log.info(f"[{name}] {len(listings)}/{raw_count} Inserate nach Filtern")
+            log.warning(f"[{NAME}] [{name}] Antwort ohne immoobjects-Liste ({len(resp.text)} Zeichen)")
+        log.info(f"[{NAME}] [{name}] {len(listings)}/{raw_count} Inserate nach Filtern")
         return FetchResult(listings, raw_count, 200, page_ok)
     except Exception as e:
-        log.warning(f"[{name}] Abruf fehlgeschlagen: {e}")
+        log.warning(f"[{NAME}] [{name}] Abruf fehlgeschlagen: {e}")
         return FetchResult.failed(f"{type(e).__name__}: {e}")

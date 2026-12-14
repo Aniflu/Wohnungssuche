@@ -1,0 +1,162 @@
+import json
+from datetime import datetime
+
+import pytest
+
+from collector.config import CONFIG_FILENAMES
+from collector.store import Store
+from conftest import listing
+from dashboard import create_app
+
+T0 = datetime(2026, 12, 14, 10, 0)
+KEYS = {"id", "title", "price", "location", "description", "url", "image",
+        "search_name", "source", "found_at", "is_new"}
+
+
+def seed(tmp_path, items):
+    """items: Liste (listing, found_at). Legt die Datenbank vor create_app an."""
+    store = Store(tmp_path / "wohnungsmonitor.db")
+    for item, when in items:
+        store.upsert_listings([item], when)
+    store.close()
+
+
+@pytest.fixture
+def client(tmp_path):
+    return create_app(tmp_path).test_client()
+
+
+def test_listings_shape_and_order(tmp_path):
+    seed(tmp_path, [
+        (listing("kleinanzeigen-1"), datetime(2026, 12, 14, 9, 0)),
+        (listing("howoge-2", source="howoge"), datetime(2026, 12, 14, 11, 0)),
+    ])
+    data = create_app(tmp_path).test_client().get("/api/listings").get_json()
+    assert [d["id"] for d in data] == ["howoge-2", "kleinanzeigen-1"]
+    assert set(data[0]) == KEYS
+    assert data[0]["found_at"] == "2026-12-14T11:00:00"
+    assert data[0]["is_new"] is True
+
+
+def test_hidden_and_gone_are_not_listed(tmp_path):
+    seed(tmp_path, [(listing("kleinanzeigen-1"), T0), (listing("kleinanzeigen-2"), T0),
+                    (listing("kleinanzeigen-3"), T0)])
+    store = Store(tmp_path / "wohnungsmonitor.db")
+    store.hide("kleinanzeigen-1", T0)
+    store.mark_gone(["kleinanzeigen-2"], T0)
+    store.close()
+    data = create_app(tmp_path).test_client().get("/api/listings").get_json()
+    assert [d["id"] for d in data] == ["kleinanzeigen-3"]
+
+
+def test_filters_search_new_q(tmp_path):
+    seed(tmp_path, [
+        (listing("kleinanzeigen-1", search_name="A", title="Altbau"), T0),
+        (listing("kleinanzeigen-2", search_name="B", description="Balkon"), T0),
+        (listing("kleinanzeigen-3", search_name="B", location="Pankow"), T0),
+    ])
+    store = Store(tmp_path / "wohnungsmonitor.db")
+    store._conn.execute("UPDATE listings SET seen_at='x' WHERE id='kleinanzeigen-3'")
+    store.close()
+    c = create_app(tmp_path).test_client()
+    ids = lambda url: sorted(d["id"] for d in c.get(url).get_json())
+    assert ids("/api/listings?search=B") == ["kleinanzeigen-2", "kleinanzeigen-3"]
+    assert ids("/api/listings?new=1") == ["kleinanzeigen-1", "kleinanzeigen-2"]
+    assert ids("/api/listings?q=BALKON") == ["kleinanzeigen-2"]
+    assert ids("/api/listings?q=pankow") == ["kleinanzeigen-3"]
+    assert ids("/api/listings?search=B&new=1&q=balkon") == ["kleinanzeigen-2"]
+
+
+def test_delete_hides_and_listing_stays_away_after_refind(tmp_path):
+    seed(tmp_path, [(listing("kleinanzeigen-1"), T0)])
+    c = create_app(tmp_path).test_client()
+    assert c.delete("/api/delete/kleinanzeigen-1").get_json() == {"ok": True}
+    assert c.get("/api/listings").get_json() == []
+    store = Store(tmp_path / "wohnungsmonitor.db")
+    store.upsert_listings([listing("kleinanzeigen-1")], datetime(2026, 12, 15))
+    store.close()
+    assert c.get("/api/listings").get_json() == []
+    assert c.delete("/api/delete/unbekannt").get_json() == {"ok": True}
+
+
+def test_mark_seen(tmp_path):
+    seed(tmp_path, [(listing("kleinanzeigen-1"), T0), (listing("gewobag-2", source="gewobag"), T0)])
+    c = create_app(tmp_path).test_client()
+    assert c.post("/api/mark_seen").get_json() == {"ok": True}
+    assert [d["is_new"] for d in c.get("/api/listings").get_json()] == [False, False]
+    assert c.get("/api/listings?new=1").get_json() == []
+
+
+def test_stats_keys(tmp_path):
+    seed(tmp_path, [
+        (listing("kleinanzeigen-1", search_name="B"), datetime(2026, 12, 14, 9, 0)),
+        (listing("kleinanzeigen-2", search_name="A"), datetime(2026, 12, 14, 12, 0)),
+    ])
+    c = create_app(tmp_path).test_client()
+    assert c.get("/api/stats").get_json() == {
+        "total": 2, "new": 2, "searches": ["A", "B"],
+        "last_found": "2026-12-14T12:00:00"}
+    c.post("/api/mark_seen")
+    assert c.get("/api/stats").get_json()["new"] == 0
+
+
+def test_stats_empty(client):
+    assert client.get("/api/stats").get_json() == {
+        "total": 0, "new": 0, "searches": [], "last_found": None}
+
+
+def test_config_roundtrip_per_source(tmp_path, client):
+    assert client.get("/api/config?source=gewobag").get_json() == {}
+    for source in CONFIG_FILENAMES:
+        cfg = {"searches": [{"name": f"Suche {source} ä"}]}
+        assert client.post(f"/api/config?source={source}", json=cfg).get_json() == {"ok": True}
+        assert client.get(f"/api/config?source={source}").get_json() == cfg
+        assert json.loads((tmp_path / CONFIG_FILENAMES[source]).read_text(encoding="utf-8")) == cfg
+    # unbekannte oder fehlende Quelle: kleinanzeigen
+    assert client.get("/api/config?source=xyz").get_json() == client.get("/api/config").get_json()
+    assert client.get("/api/config").get_json()["searches"][0]["name"] == "Suche kleinanzeigen ä"
+
+
+def test_config_get_unparsable_file_returns_empty_object(tmp_path, client):
+    (tmp_path / "config.json").write_text("{kaputt", encoding="utf-8")
+    assert client.get("/api/config").get_json() == {}
+
+
+@pytest.mark.parametrize("body", ["[]", "null", '{"searches": [{}]}', "kein json"])
+def test_invalid_config_post_is_rejected_with_400_and_file_untouched(tmp_path, client, body):
+    path = tmp_path / "config.json"
+    path.write_text('{"searches": []}', encoding="utf-8")
+    r = client.post("/api/config", data=body, content_type="application/json")
+    assert r.status_code == 400
+    data = r.get_json()
+    assert data["ok"] is False and data["error"]
+    assert path.read_text(encoding="utf-8") == '{"searches": []}'
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_log_filter_by_source(tmp_path, client):
+    lines = ["2026 [howoge] [A] eins", "2026 [kleinanzeigen] [B] zwei",
+             "2026 [howoge] [A] drei äö"]
+    (tmp_path / "crawler.log").write_text("\n".join(lines), encoding="utf-8")
+    assert client.get("/api/log?source=howoge").get_json() == [lines[2], lines[0]]
+    assert client.get("/api/log?source=kleinanzeigen").get_json() == [lines[1]]
+    assert client.get("/api/log").get_json() == lines[::-1]
+
+
+def test_log_limited_to_last_200_and_missing_file(tmp_path, client):
+    assert client.get("/api/log").get_json() == []
+    (tmp_path / "crawler.log").write_text("\n".join(f"z{i}" for i in range(250)))
+    data = client.get("/api/log").get_json()
+    assert len(data) == 200 and data[0] == "z249" and data[-1] == "z50"
+
+
+def test_health_lists_all_three_sources(tmp_path, client):
+    (tmp_path / "gewobag_config.json").write_text(json.dumps({"searches": [
+        {"name": "G1"}, {"name": "alt", "source": "gewobag"}]}))
+    data = client.get("/api/health").get_json()
+    assert set(data) == {"kleinanzeigen", "gewobag", "howoge"}
+    # Namen kommen aus settings(): Altlast-Suche mit source=gewobag fehlt
+    assert [s["name"] for s in data["gewobag"]["searches"]] == ["G1"]
+    for source in data:
+        assert data[source]["healthy"] is True
+        assert data[source]["searches"]
