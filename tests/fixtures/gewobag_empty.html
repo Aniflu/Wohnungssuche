@@ -1,0 +1,505 @@
+<html><body>
+<form action="" class="rental-form rental-form-wohnung" method="get">
+<input id="wohnung" name="objekttyp[]" type="hidden" value="wohnung"/>
+<fieldset class="half-set rental-fieldset-bezirke">
+<legend>Wo suchen Sie?</legend>
+<button class="form-options-dialog-button" data-dialog="rental-bezirke-dialog" id="rental-bezirke-dialog-button">
+<span class="preview-select">Wo suchen Sie?</span>
+<span class="preview-multi-result"></span>
+</button>
+<dialog id="rental-bezirke-dialog">
+<button class="dialog-close">Fenster schließen</button>
+<ul>
+<li class="main-selection">
+<label class="selection-label" for="bezirke_all">
+<input class="all-options" data-title="alle Bezirke/Ortsteile" id="bezirke_all" name="bezirke_all" type="checkbox" value="1"/>
+<div class="all-label">Alle <span class="on">aus</span><span class="off">ab</span>wählen</div>
+</label>
+</li>
+<ul class="selection-group"> <li>
+<label class="selection-label" for="charlottenburg-wilmersdorf">
+<input class="selectable-option selectable-group-option" data-title="Charlottenburg-Wilmersdorf" id="charlottenburg-wilmersdorf" name="bezirke_filter[]" type="checkbox" value="charlottenburg-wilmersdorf"/>
+<span>Charlottenburg-Wilmersdorf</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="charlottenburg-wilmersdorf-charlottenburg">
+<input class="selectable-option" data-title="Charlottenburg" id="charlottenburg-wilmersdorf-charlottenburg" name="bezirke_filter[]" type="checkbox" value="charlottenburg-wilmersdorf-charlottenburg"/>
+<span>Charlottenburg</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="charlottenburg-wilmersdorf-nord">
+<input class="selectable-option" data-title="Charlottenburg-Nord" id="charlottenburg-wilmersdorf-nord" name="bezirke_filter[]" type="checkbox" value="charlottenburg-wilmersdorf-nord"/>
+<span>Charlottenburg-Nord</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="charlottenburg-wilmersdorf-grunewald">
+<input class="selectable-option" data-title="Grunewald" id="charlottenburg-wilmersdorf-grunewald" name="bezirke_filter[]" type="checkbox" value="charlottenburg-wilmersdorf-grunewald"/>
+<span>Grunewald</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="charlottenburg-wilmersdorf-wilmersdorf">
+<input class="selectable-option" data-title="Wilmersdorf" id="charlottenburg-wilmersdorf-wilmersdorf" name="bezirke_filter[]" type="checkbox" value="charlottenburg-wilmersdorf-wilmersdorf"/>
+<span>Wilmersdorf</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="friedrichshain-kreuzberg">
+<input class="selectable-option selectable-group-option" data-title="Friedrichshain-Kreuzberg" id="friedrichshain-kreuzberg" name="bezirke_filter[]" type="checkbox" value="friedrichshain-kreuzberg"/>
+<span>Friedrichshain-Kreuzberg</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="friedrichshain-kreuzberg-friedrichshain">
+<input class="selectable-option" data-title="Friedrichshain" id="friedrichshain-kreuzberg-friedrichshain" name="bezirke_filter[]" type="checkbox" value="friedrichshain-kreuzberg-friedrichshain"/>
+<span>Friedrichshain</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="friedrichshain-kreuzberg-kreuzberg">
+<input class="selectable-option" data-title="Kreuzberg" id="friedrichshain-kreuzberg-kreuzberg" name="bezirke_filter[]" type="checkbox" value="friedrichshain-kreuzberg-kreuzberg"/>
+<span>Kreuzberg</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="lichtenberg">
+<input class="selectable-option selectable-group-option" data-title="Lichtenberg" id="lichtenberg" name="bezirke_filter[]" type="checkbox" value="lichtenberg"/>
+<span>Lichtenberg</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="lichtenberg-alt-hohenschoenhausen">
+<input class="selectable-option" data-title="Alt-Hohenschönhausen" id="lichtenberg-alt-hohenschoenhausen" name="bezirke_filter[]" type="checkbox" value="lichtenberg-alt-hohenschoenhausen"/>
+<span>Alt-Hohenschönhausen</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="lichtenberg-falkenberg">
+<input class="selectable-option" data-title="Falkenberg" id="lichtenberg-falkenberg" name="bezirke_filter[]" type="checkbox" value="lichtenberg-falkenberg"/>
+<span>Falkenberg</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="lichtenberg-fennpfuhl">
+<input class="selectable-option" data-title="Fennpfuhl" id="lichtenberg-fennpfuhl" name="bezirke_filter[]" type="checkbox" value="lichtenberg-fennpfuhl"/>
+<span>Fennpfuhl</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="lichtenberg-friedrichsfelde">
+<input class="selectable-option" data-title="Friedrichsfelde" id="lichtenberg-friedrichsfelde" name="bezirke_filter[]" type="checkbox" value="lichtenberg-friedrichsfelde"/>
+<span>Friedrichsfelde</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="lichtenberg-lichtenberg">
+<input class="selectable-option" data-title="Lichtenberg" id="lichtenberg-lichtenberg" name="bezirke_filter[]" type="checkbox" value="lichtenberg-lichtenberg"/>
+<span>Lichtenberg</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="marzahn-hellersdorf">
+<input class="selectable-option selectable-group-option" data-title="Marzahn-Hellersdorf" id="marzahn-hellersdorf" name="bezirke_filter[]" type="checkbox" value="marzahn-hellersdorf"/>
+<span>Marzahn-Hellersdorf</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="marzahn-hellersdorf-marzahn">
+<input class="selectable-option" data-title="Marzahn" id="marzahn-hellersdorf-marzahn" name="bezirke_filter[]" type="checkbox" value="marzahn-hellersdorf-marzahn"/>
+<span>Marzahn</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="mitte">
+<input class="selectable-option selectable-group-option" data-title="Mitte" id="mitte" name="bezirke_filter[]" type="checkbox" value="mitte"/>
+<span>Mitte</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="mitte-gesundbrunnen">
+<input class="selectable-option" data-title="Gesundbrunnen" id="mitte-gesundbrunnen" name="bezirke_filter[]" type="checkbox" value="mitte-gesundbrunnen"/>
+<span>Gesundbrunnen</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="mitte-moabit">
+<input class="selectable-option" data-title="Moabit" id="mitte-moabit" name="bezirke_filter[]" type="checkbox" value="mitte-moabit"/>
+<span>Moabit</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="mitte-wedding">
+<input class="selectable-option" data-title="Wedding" id="mitte-wedding" name="bezirke_filter[]" type="checkbox" value="mitte-wedding"/>
+<span>Wedding</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="neukoelln">
+<input class="selectable-option selectable-group-option" data-title="Neukölln " id="neukoelln" name="bezirke_filter[]" type="checkbox" value="neukoelln"/>
+<span>Neukölln </span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="neukoelln-britz">
+<input class="selectable-option" data-title="Britz" id="neukoelln-britz" name="bezirke_filter[]" type="checkbox" value="neukoelln-britz"/>
+<span>Britz</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="neukoelln-buckow">
+<input class="selectable-option" data-title="Buckow" id="neukoelln-buckow" name="bezirke_filter[]" type="checkbox" value="neukoelln-buckow"/>
+<span>Buckow</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="neukoelln-neukoelln">
+<input class="selectable-option" data-title="Neukölln" id="neukoelln-neukoelln" name="bezirke_filter[]" type="checkbox" value="neukoelln-neukoelln"/>
+<span>Neukölln</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="neukoelln-rudow">
+<input class="selectable-option" data-title="Rudow" id="neukoelln-rudow" name="bezirke_filter[]" type="checkbox" value="neukoelln-rudow"/>
+<span>Rudow</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="pankow">
+<input class="selectable-option selectable-group-option" data-title="Pankow" id="pankow" name="bezirke_filter[]" type="checkbox" value="pankow"/>
+<span>Pankow</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="pankow-prenzlauer-berg">
+<input class="selectable-option" data-title="Prenzlauer Berg" id="pankow-prenzlauer-berg" name="bezirke_filter[]" type="checkbox" value="pankow-prenzlauer-berg"/>
+<span>Prenzlauer Berg</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="pankow-rosenthal">
+<input class="selectable-option" data-title="Rosenthal" id="pankow-rosenthal" name="bezirke_filter[]" type="checkbox" value="pankow-rosenthal"/>
+<span>Rosenthal</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="reinickendorf">
+<input class="selectable-option selectable-group-option" data-title="Reinickendorf" id="reinickendorf" name="bezirke_filter[]" type="checkbox" value="reinickendorf"/>
+<span>Reinickendorf</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="reinickendorf-hermsdorf">
+<input class="selectable-option" data-title="Hermsdorf" id="reinickendorf-hermsdorf" name="bezirke_filter[]" type="checkbox" value="reinickendorf-hermsdorf"/>
+<span>Hermsdorf</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="reinickendorf-reinickendorf">
+<input class="selectable-option" data-title="Reinickendorf" id="reinickendorf-reinickendorf" name="bezirke_filter[]" type="checkbox" value="reinickendorf-reinickendorf"/>
+<span>Reinickendorf</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="reinickendorf-tegel">
+<input class="selectable-option" data-title="Tegel" id="reinickendorf-tegel" name="bezirke_filter[]" type="checkbox" value="reinickendorf-tegel"/>
+<span>Tegel</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="reinickendorf-waidmannslust">
+<input class="selectable-option" data-title="Waidmannslust" id="reinickendorf-waidmannslust" name="bezirke_filter[]" type="checkbox" value="reinickendorf-waidmannslust"/>
+<span>Waidmannslust</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="reinickendorf-wittenau">
+<input class="selectable-option" data-title="Wittenau" id="reinickendorf-wittenau" name="bezirke_filter[]" type="checkbox" value="reinickendorf-wittenau"/>
+<span>Wittenau</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="spandau">
+<input class="selectable-option selectable-group-option" data-title="Spandau " id="spandau" name="bezirke_filter[]" type="checkbox" value="spandau"/>
+<span>Spandau </span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="spandau-falkenhagener-feld">
+<input class="selectable-option" data-title="Falkenhagener Feld" id="spandau-falkenhagener-feld" name="bezirke_filter[]" type="checkbox" value="spandau-falkenhagener-feld"/>
+<span>Falkenhagener Feld</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="spandau-hakenfelde">
+<input class="selectable-option" data-title="Hakenfelde" id="spandau-hakenfelde" name="bezirke_filter[]" type="checkbox" value="spandau-hakenfelde"/>
+<span>Hakenfelde</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="spandau-haselhorst">
+<input class="selectable-option" data-title="Haselhorst" id="spandau-haselhorst" name="bezirke_filter[]" type="checkbox" value="spandau-haselhorst"/>
+<span>Haselhorst</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="spandau-siemensstadt">
+<input class="selectable-option" data-title="Siemensstadt" id="spandau-siemensstadt" name="bezirke_filter[]" type="checkbox" value="spandau-siemensstadt"/>
+<span>Siemensstadt</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="spandau-spandau">
+<input class="selectable-option" data-title="Spandau" id="spandau-spandau" name="bezirke_filter[]" type="checkbox" value="spandau-spandau"/>
+<span>Spandau</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="spandau-staaken">
+<input class="selectable-option" data-title="Staaken" id="spandau-staaken" name="bezirke_filter[]" type="checkbox" value="spandau-staaken"/>
+<span>Staaken</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="steglitz-zehlendorf">
+<input class="selectable-option selectable-group-option" data-title="Steglitz-Zehlendorf" id="steglitz-zehlendorf" name="bezirke_filter[]" type="checkbox" value="steglitz-zehlendorf"/>
+<span>Steglitz-Zehlendorf</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="steglitz-zehlendorf-lichterfelde">
+<input class="selectable-option" data-title="Lichterfelde" id="steglitz-zehlendorf-lichterfelde" name="bezirke_filter[]" type="checkbox" value="steglitz-zehlendorf-lichterfelde"/>
+<span>Lichterfelde</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="tempelhof-schoeneberg">
+<input class="selectable-option selectable-group-option" data-title="Tempelhof-Schöneberg" id="tempelhof-schoeneberg" name="bezirke_filter[]" type="checkbox" value="tempelhof-schoeneberg"/>
+<span>Tempelhof-Schöneberg</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="tempelhof-schoeneberg-lichtenrade">
+<input class="selectable-option" data-title="Lichtenrade" id="tempelhof-schoeneberg-lichtenrade" name="bezirke_filter[]" type="checkbox" value="tempelhof-schoeneberg-lichtenrade"/>
+<span>Lichtenrade</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="tempelhof-schoeneberg-mariendorf">
+<input class="selectable-option" data-title="Mariendorf" id="tempelhof-schoeneberg-mariendorf" name="bezirke_filter[]" type="checkbox" value="tempelhof-schoeneberg-mariendorf"/>
+<span>Mariendorf</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="tempelhof-schoeneberg-marienfelde">
+<input class="selectable-option" data-title="Marienfelde" id="tempelhof-schoeneberg-marienfelde" name="bezirke_filter[]" type="checkbox" value="tempelhof-schoeneberg-marienfelde"/>
+<span>Marienfelde</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="tempelhof-schoeneberg-schoeneberg">
+<input class="selectable-option" data-title="Schöneberg" id="tempelhof-schoeneberg-schoeneberg" name="bezirke_filter[]" type="checkbox" value="tempelhof-schoeneberg-schoeneberg"/>
+<span>Schöneberg</span>
+</label>
+</li>
+</ul> <ul class="selection-group"> <li>
+<label class="selection-label" for="treptow-koepenick">
+<input class="selectable-option selectable-group-option" data-title="Treptow-Köpenick" id="treptow-koepenick" name="bezirke_filter[]" type="checkbox" value="treptow-koepenick"/>
+<span>Treptow-Köpenick</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="treptow-koepenick-adlershof">
+<input class="selectable-option" data-title="Adlershof" id="treptow-koepenick-adlershof" name="bezirke_filter[]" type="checkbox" value="treptow-koepenick-adlershof"/>
+<span>Adlershof</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="treptow-koepenick-alt-treptow">
+<input class="selectable-option" data-title="Alt-Treptow" id="treptow-koepenick-alt-treptow" name="bezirke_filter[]" type="checkbox" value="treptow-koepenick-alt-treptow"/>
+<span>Alt-Treptow</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="treptow-koepenick-gruenau">
+<input class="selectable-option" data-title="Grünau" id="treptow-koepenick-gruenau" name="bezirke_filter[]" type="checkbox" value="treptow-koepenick-gruenau"/>
+<span>Grünau</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="treptow-koepenick-koepenick">
+<input class="selectable-option" data-title="Köpenick" id="treptow-koepenick-koepenick" name="bezirke_filter[]" type="checkbox" value="treptow-koepenick-koepenick"/>
+<span>Köpenick</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="treptow-koepenick-niederschoeneweide">
+<input class="selectable-option" data-title="Niederschöneweide" id="treptow-koepenick-niederschoeneweide" name="bezirke_filter[]" type="checkbox" value="treptow-koepenick-niederschoeneweide"/>
+<span>Niederschöneweide</span>
+</label>
+</li>
+</ul> </ul>
+</dialog>
+</fieldset>
+<fieldset class="half-set rental-fieldset-options">
+<legend>Weitere Optionen</legend>
+<button class="form-options-dialog-button" data-dialog="rental-options-dialog" id="rental-options-dialog-button">
+<span class="preview-select">wie z.B. Gesamtmiete, Gebäudeart, Ausstattungsmerkmale</span>
+<span class="preview-multi-result"></span>
+</button>
+<dialog id="rental-options-dialog">
+<button class="dialog-close">Fenster schließen</button>
+<input class="all-options" data-title="wie z.B. Gesamtmiete, Gebäudeart, Ausstattungsmerkmale" type="hidden"/>
+<div class="options-selection">
+<strong>Gesamtmiete (€)</strong>
+<label class="selection-label" for="gesamtmiete_von">
+<span class="screen-reader-text">von</span>
+<input id="gesamtmiete_von" name="gesamtmiete_von" placeholder="von" step="any" type="number" value=""/>
+</label>
+<label class="selection-label" for="gesamtmiete_bis">
+<span class="screen-reader-text">bis</span>
+<input id="gesamtmiete_bis" name="gesamtmiete_bis" placeholder="bis" step="any" type="number" value=""/>
+</label>
+</div>
+<div class="options-selection">
+<strong>Gesamtfläche (m²)</strong>
+<label class="selection-label" for="gesamtflaeche_von">
+<span class="screen-reader-text">von</span>
+<input id="gesamtflaeche_von" name="gesamtflaeche_von" placeholder="von" step="any" type="number" value=""/>
+</label>
+<label class="selection-label" for="gesamtflaeche_bis">
+<span class="screen-reader-text">bis</span>
+<input id="gesamtflaeche_bis" name="gesamtflaeche_bis" placeholder="bis" step="any" type="number" value=""/>
+</label>
+</div>
+<div class="options-selection">
+<strong>Anzahl Zimmer</strong>
+<label class="selection-label" for="zimmer_von">
+<span class="screen-reader-text">von</span>
+<input id="zimmer_von" name="zimmer_von" placeholder="von" step="any" type="number" value="9"/>
+</label>
+<label class="selection-label" for="zimmer_bis">
+<span class="screen-reader-text">bis</span>
+<input id="zimmer_bis" name="zimmer_bis" placeholder="bis" step="any" type="number" value=""/>
+</label>
+</div>
+<div class="options-selection">
+<strong>Wohnungstyp:</strong>
+<ul class="option-wohnungstyp-list">
+<li>
+<label class="selection-label" for="barrierefrei">
+<input id="barrierefrei" name="wohnungstyp[]" type="checkbox" value="barrierefrei"/>
+<span>Barrierefrei</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="mwm">
+<input id="mwm" name="wohnungstyp[]" type="checkbox" value="mwm"/>
+<span>Mieter werben Mieter</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="senioren">
+<input id="senioren" name="wohnungstyp[]" type="checkbox" value="senioren"/>
+<span>Senioren</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="studenten">
+<input id="studenten" name="wohnungstyp[]" type="checkbox" value="studenten"/>
+<span>Studenten</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="wbs">
+<input id="wbs" name="wohnungstyp[]" type="checkbox" value="wbs"/>
+<span>WBS</span>
+</label>
+</li>
+</ul>
+</div>
+<div class="options-selection">
+<strong>Gebäudeart:</strong>
+<ul class="option-gebaeudeart-list">
+<li>
+<label class="selection-label" for="altbau">
+<input id="altbau" name="gebaeudeart[]" type="checkbox" value="altbau"/>
+<span>Altbau</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="neubau">
+<input id="neubau" name="gebaeudeart[]" type="checkbox" value="neubau"/>
+<span>Neubau</span>
+</label>
+</li>
+</ul>
+</div>
+<div class="options-selection">
+<strong>Ausstattung:</strong>
+<ul>
+<li>
+<label class="selection-label" for="aufzug">
+<input id="aufzug" name="aufzug" type="checkbox" value="1"/>
+<span>Aufzug</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="bad">
+<input id="bad" name="bad" type="checkbox" value="1"/>
+<span>Bad/Dusche</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="eg">
+<input id="eg" name="eg" type="checkbox" value="1"/>
+<span>EG</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="keineg">
+<input id="keineg" name="keineg" type="checkbox" value="1"/>
+<span>Kein EG</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="rollstuhlgerecht">
+<input id="rollstuhlgerecht" name="rollstuhlgerecht" type="checkbox" value="1"/>
+<span>Rollstuhlgerecht</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="balkon">
+<input id="balkon" name="balkon" type="checkbox" value="1"/>
+<span>Balkon/Loggia/Wintergarten</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="alter">
+<input id="alter" name="alter" type="checkbox" value="1"/>
+<span>Wohnen im Alter</span>
+</label>
+</li>
+<li>
+<label class="selection-label" for="keinwbs">
+<input id="keinwbs" name="keinwbs" type="checkbox" value="1"/>
+<span>kein WBS nötig</span>
+</label>
+</li>
+</ul>
+</div>
+</dialog>
+</fieldset>
+<div class="half-set">
+<button class="suchagent-button" id="suchagent-button" type="button">Suchauftrag anlegen</button> </div>
+<div class="half-set">
+<button class="form-submit half-set" id="search-submit" type="submit">
+<span class="first-check" id="first-check">
+					0				</span>
+				Angebote durchsuchen			</button>
+</div>
+<input id="sort-by-hidden" name="sort-by" type="hidden"/>
+</form>
+</body></html>
