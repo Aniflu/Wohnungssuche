@@ -31,6 +31,8 @@ PLZ_RE = re.compile(r"^(\d{5})\s")
 ROOMS_RE = re.compile(r"^(\d+(?:,\d+)?)(\s*Zimmer)?$")
 PRICE_RE = re.compile(r"[\d.,]+")
 IMAGE_RE = re.compile(r"url\(['\"]?(.*?)['\"]?\)")
+# Die Ergebnisseite braucht zeitweise über 20 s (gemessen 2026-12-14).
+TIMEOUT_SECONDS = 45
 
 
 def _text(node) -> str:
@@ -148,7 +150,7 @@ def fetch(search: dict) -> FetchResult:
     name = search.get("name")
     step = "Ergebnisseite"
     try:
-        resp = requests.get(SEARCH_URL, headers=HEADERS, timeout=20)
+        resp = requests.get(SEARCH_URL, headers=HEADERS, timeout=TIMEOUT_SECONDS)
         status = resp.status_code
         if status != 200:
             log.warning(f"[{NAME}] [{name}] {step}: HTTP {status}")

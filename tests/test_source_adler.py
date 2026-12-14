@@ -62,6 +62,8 @@ def test_fetch_ok_sets_present_ids(monkeypatch):
     assert [l["id"] for l in r.listings] == ["adler-639", "adler-775", "adler-823"]
     assert seen["url"] == adler.SEARCH_URL
     assert "Accept-Encoding" not in seen["headers"]
+    # Adler antwortet zeitweise erst nach >20 s (gemessen 2026-12-14)
+    assert seen["kwargs"]["timeout"] == 45
 
 
 def test_fetch_http_500_fails(monkeypatch):
