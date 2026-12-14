@@ -24,3 +24,53 @@ def listing(id="kleinanzeigen-1", source="kleinanzeigen", **over):
     }
     base.update(over)
     return base
+
+
+# ── Fake-HTTP-Antworten für Quellen-Tests (kein Netzwerk) ─────────────────────
+class FakeResponse:
+    def __init__(self, status=200, text="", url="https://example.org/", history=None, json_data=None):
+        self.status_code = status
+        self.text = text
+        self.url = url
+        self.history = history or []
+        self._json = json_data
+
+    def json(self):
+        if self._json is None:
+            raise ValueError("kein JSON")
+        return self._json
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+            raise requests.HTTPError(f"HTTP {self.status_code}", response=self)
+
+
+def returns(status=200, text="", **kw):
+    """Ersatz für requests.get/post: liefert immer dieselbe FakeResponse."""
+    resp = FakeResponse(status=status, text=text, **kw)
+    return lambda *a, **k: resp
+
+
+def raises(exc):
+    """Ersatz für requests.get/post: wirft die übergebene Exception."""
+    def _raise(*a, **k):
+        raise exc
+    return _raise
+
+
+def capture_get(monkeypatch, module, status=200, text="", **kw):
+    """Ersetzt module.requests.get, merkt sich url/Argumente und liefert eine
+    FakeResponse. Rückgabe: dict mit "url", "headers", "kwargs", "calls"."""
+    seen = {"calls": 0}
+    resp = FakeResponse(status=status, text=text, **kw)
+
+    def fake_get(url, *a, **k):
+        seen["calls"] += 1
+        seen["url"] = url
+        seen["headers"] = k.get("headers", {})
+        seen["kwargs"] = k
+        return resp
+
+    monkeypatch.setattr(module.requests, "get", fake_get)
+    return seen

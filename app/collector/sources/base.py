@@ -1,0 +1,32 @@
+"""Gemeinsame Schnittstelle aller Quellen.
+
+Jedes Quellen-Modul stellt bereit:
+  NAME            Quellenname, z. B. "kleinanzeigen"
+  INVENTORY_MODE  "complete" (Ergebnis zeigt den ganzen Bestand) oder
+                  "partial" (nur ein Ausschnitt, Fehlendes heißt nicht "weg")
+  parse(text, search) -> (listings nach eigenen Filtern, raw_count, page_ok)
+  fetch(search) -> FetchResult  (wirft nie)
+"""
+
+from dataclasses import dataclass
+
+
+@dataclass
+class FetchResult:
+    listings: list
+    raw_count: int
+    http_status: int | None
+    page_ok: bool
+    error: str | None = None
+
+    @property
+    def outcome(self) -> str:
+        if self.error:
+            return "error"
+        if self.http_status == 200 and self.page_ok:
+            return "ok"
+        return "suspect"
+
+    @classmethod
+    def failed(cls, error: str, http_status: int | None = None) -> "FetchResult":
+        return cls([], 0, http_status, False, error)
