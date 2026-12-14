@@ -1,0 +1,158 @@
+"""Konfiguration der drei Quellen: Validierung, letzte gültige Fassung, atomares Schreiben."""
+import copy
+import json
+import logging
+import os
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+DB_FILE = DATA_DIR / "wohnungsmonitor.db"
+LOG_FILE = DATA_DIR / "crawler.log"
+
+CONFIG_FILENAMES = {
+    "kleinanzeigen": "config.json",
+    "gewobag": "gewobag_config.json",
+    "howoge": "howoge_config.json",
+}
+
+DEFAULT_CONFIGS: dict[str, dict] = {
+    "kleinanzeigen": {
+        "searches": [
+            {
+                "name": "Berlin – 3-5 Zimmer",
+                "postal_code": "10437",
+                "location_id": "3491",   # Kleinanzeigen interne Orts-ID (aus der Such-URL ablesen)
+                "category_id": "203",    # Wohnungen mieten
+                "radius_km": 5,
+                "min_rooms": 3,
+                "max_rooms": 5,
+                "no_swap": True,
+                "max_distance_km": 5,
+            }
+        ],
+        "check_interval_seconds": 300,
+        "housekeeping_hour": 2,
+    },
+    "gewobag": {
+        "searches": [
+            {
+                "name": "Gewobag – Friedrichshain/Pankow",
+                "bezirke": [
+                    "friedrichshain-kreuzberg-friedrichshain",
+                    "pankow",
+                    "pankow-prenzlauer-berg",
+                    "pankow-rosenthal",
+                    "pankow-weissensee",
+                ],
+                "zimmer_von": 3,
+            }
+        ]
+    },
+    "howoge": {
+        "searches": [
+            {
+                "name": "Berlin – 3 Zimmer",
+                "kiez": ["Friedrichshain-Kreuzberg", "Mitte", "Pankow"],
+                "min_rooms": 3,
+                "max_rooms": 6,
+                "wbs": "nein",
+            }
+        ],
+        "check_interval_seconds": 300,
+    },
+}
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_hour(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 23
+
+
+def validate_config(cfg: object) -> str | None:
+    """Deutscher Fehlertext oder None, wenn die Konfiguration brauchbar ist."""
+    if not isinstance(cfg, dict):
+        return "Die Konfiguration muss ein JSON-Objekt sein."
+    searches = cfg.get("searches")
+    if not isinstance(searches, list):
+        return "Das Feld 'searches' fehlt oder ist keine Liste."
+    seen = set()
+    for i, search in enumerate(searches, 1):
+        if not isinstance(search, dict):
+            return f"Suche {i} in 'searches' ist kein Objekt."
+        name = search.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return f"Suche {i} in 'searches' hat keinen Namen ('name')."
+        if name in seen:
+            return f"Der Suchname '{name}' in 'searches' kommt mehrfach vor."
+        seen.add(name)
+    if "check_interval_seconds" in cfg:
+        value = cfg["check_interval_seconds"]
+        if not _is_number(value) or value < 60:
+            return "Das Feld 'check_interval_seconds' muss eine Zahl von mindestens 60 sein."
+    if "quiet_hours" in cfg:
+        value = cfg["quiet_hours"]
+        if not (isinstance(value, list) and len(value) == 2
+                and all(_is_hour(h) for h in value)):
+            return "Das Feld 'quiet_hours' muss eine Liste aus zwei Stunden (0-23) sein."
+    if "housekeeping_hour" in cfg and not _is_hour(cfg["housekeeping_hour"]):
+        return "Das Feld 'housekeeping_hour' muss eine ganze Zahl von 0 bis 23 sein."
+    return None
+
+
+def write_config_atomic(path: Path, cfg: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _is_legacy_gewobag(search: object) -> bool:
+    return isinstance(search, dict) and search.get("source") == "gewobag"
+
+
+class ConfigCache:
+    """Liest die Config-Dateien und merkt sich je Quelle die letzte gültige Fassung."""
+
+    def __init__(self, data_dir: Path):
+        self.data_dir = Path(data_dir)
+        self._last_valid: dict[str, dict] = {}
+
+    def _fallback(self, source: str) -> dict:
+        return copy.deepcopy(self._last_valid.get(source, DEFAULT_CONFIGS[source]))
+
+    def load(self, source: str) -> tuple[dict, str | None]:
+        path = self.data_dir / CONFIG_FILENAMES[source]
+        if not path.exists():
+            default = copy.deepcopy(DEFAULT_CONFIGS[source])
+            write_config_atomic(path, default)
+            self._last_valid[source] = default
+            return copy.deepcopy(default), None
+        try:
+            cfg = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return self._fallback(source), f"{path.name} ist nicht lesbar: {exc}"
+        error = validate_config(cfg)
+        if error:
+            return self._fallback(source), f"{path.name}: {error}"
+        if source == "kleinanzeigen":
+            for search in cfg["searches"]:
+                if _is_legacy_gewobag(search):
+                    log.warning("Suche '%s' in %s hat source=gewobag und wird nicht mehr "
+                                "ausgeführt (Gewobag nutzt gewobag_config.json).",
+                                search["name"], path.name)
+        self._last_valid[source] = copy.deepcopy(cfg)
+        return cfg, None
+
+
+def settings(cfg: dict) -> dict:
+    quiet = cfg.get("quiet_hours")
+    return {
+        "interval": cfg.get("check_interval_seconds", 300),
+        "quiet": tuple(quiet) if quiet is not None else (22, 6),
+        "hk_hour": cfg.get("housekeeping_hour", 2),
+        "searches": [s for s in cfg["searches"] if not _is_legacy_gewobag(s)],
+    }
