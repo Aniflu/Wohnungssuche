@@ -4,7 +4,10 @@ import logging
 
 import pytest
 
-from collector.config import (CONFIG_FILENAMES, DEFAULT_CONFIGS, ConfigCache,
+from collector.sources import SOURCES
+
+from collector.config import (CONFIG_FILENAMES, DEFAULT_CONFIGS, DEFAULT_TARGET_PLZ,
+                              SOURCE_LABELS, ConfigCache,
                               settings, validate_config, write_config_atomic)
 
 LIVE_CONFIGS = {
@@ -128,3 +131,16 @@ def test_legacy_gewobag_entry_in_config_json_is_dropped(tmp_path, caplog):
         ConfigCache(tmp_path).load("kleinanzeigen")
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1 and "Altlast" in warnings[0].getMessage()
+
+
+@pytest.mark.parametrize("source", ["vonovia", "deutschewohnen", "adler"])
+def test_new_default_configs_are_valid_and_written(tmp_path, source):
+    cfg, err = ConfigCache(tmp_path).load(source)
+    assert err is None and (tmp_path / CONFIG_FILENAMES[source]).exists()
+    s = settings(cfg)
+    assert s["searches"][0]["plz"] == DEFAULT_TARGET_PLZ and s["searches"][0]["min_rooms"] == 3
+    assert s["interval"] == (600 if source == "adler" else 1050)
+
+
+def test_every_source_has_label_config_and_module():
+    assert set(SOURCE_LABELS) == set(CONFIG_FILENAMES) == set(SOURCES)

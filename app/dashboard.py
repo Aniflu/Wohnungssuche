@@ -12,8 +12,8 @@ from pathlib import Path
 from flask import Flask, g, jsonify, render_template, request
 
 from collector import health
-from collector.config import (CONFIG_FILENAMES, DATA_DIR, ConfigCache, settings,
-                              validate_config, write_config_atomic)
+from collector.config import (CONFIG_FILENAMES, DATA_DIR, SOURCE_LABELS, ConfigCache,
+                              settings, validate_config, write_config_atomic)
 from collector.store import Store
 from collector.watchdog import read_heartbeat
 
@@ -23,6 +23,9 @@ LOG_LINES = 200
 def create_app(data_dir: Path) -> Flask:
     data_dir = Path(data_dir)
     app = Flask(__name__, template_folder="templates")
+    # Das tojson-Filter von Jinja sortiert Schlüssel von sich aus; SOURCE_LABELS
+    # soll aber die Anzeige-Reihenfolge behalten.
+    app.jinja_env.policies["json.dumps_kwargs"] = {"sort_keys": False}
     db_path = data_dir / "wohnungsmonitor.db"
     configs = ConfigCache(data_dir)
     log_file = data_dir / "crawler.log"
@@ -46,7 +49,7 @@ def create_app(data_dir: Path) -> Flask:
 
     @app.route("/")
     def index():
-        return render_template("index.html")
+        return render_template("index.html", source_labels=SOURCE_LABELS)
 
     @app.route("/api/listings")
     def api_listings():

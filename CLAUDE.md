@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Wohnungsmonitor: an apartment-listing collector (kleinanzeigen.de + gewobag.de + howoge.de + inberlinwohnen.de) with a Flask web dashboard, meant to run as a single Docker container on a home server. Tests: `python3 -m pytest -q` (no network, time and sleeping are injected). No build step, no linter configured.
+Wohnungsmonitor: an apartment-listing collector (kleinanzeigen.de + gewobag.de + howoge.de + inberlinwohnen.de + vonovia.de + deutsche-wohnen.com + adler-group.com) with a Flask web dashboard, meant to run as a single Docker container on a home server. Tests: `python3 -m pytest -q` (no network, time and sleeping are injected). No build step, no linter configured.
 
 Design reference: `docs/superpowers/specs/2026-12-14-sammel-kern-design.md` (the "Sammel-Kern" design this layout implements) and the plan next to it under `docs/superpowers/plans/`.
 
@@ -12,8 +12,8 @@ Design reference: `docs/superpowers/specs/2026-12-14-sammel-kern-design.md` (the
 
 Two long-running Python processes started by `docker-entrypoint.sh` inside one container, sharing one SQLite database on the volume (`/data`, mounted from `./data` via `docker-compose.yml`):
 
-- **Collector** (`cd /app/app && python -m collector`, package `app/collector/`) — polls all four sources, stores listings, tracks per-source health, runs the nightly presence check. Every source run happens inside its own `try/except` in `Runner.tick()`, so a failing source or an invalid config never stops the others or kills the process.
-- **Dashboard** (`app/dashboard.py`) — Flask app on `:5000`, serves `app/templates/index.html` and a small JSON API (`/api/listings`, `/api/stats`, `/api/mark_seen`, `/api/delete/<id>`, `/api/config`, `/api/log`, `/api/health`) as a thin layer over `Store`. No auth — meant for local network only. `/api/config` and `/api/log` take an optional `?source=` (`kleinanzeigen` (default), `gewobag`, `howoge`, `inberlinwohnen`); `/api/config` POST validates and rejects invalid configs with HTTP 400; `/api/log?source=` filters the shared log by the `[source]` prefix.
+- **Collector** (`cd /app/app && python -m collector`, package `app/collector/`) — polls all seven sources, stores listings, tracks per-source health, runs the nightly presence check. Every source run happens inside its own `try/except` in `Runner.tick()`, so a failing source or an invalid config never stops the others or kills the process.
+- **Dashboard** (`app/dashboard.py`) — Flask app on `:5000`, serves `app/templates/index.html` and a small JSON API (`/api/listings`, `/api/stats`, `/api/mark_seen`, `/api/delete/<id>`, `/api/config`, `/api/log`, `/api/health`) as a thin layer over `Store`. No auth — meant for local network only. `/api/config` and `/api/log` take an optional `?source=` (`kleinanzeigen` (default), `gewobag`, `howoge`, `inberlinwohnen`, `vonovia`, `deutschewohnen`, `adler`); `/api/config` POST validates and rejects invalid configs with HTTP 400; `/api/log?source=` filters the shared log by the `[source]` prefix.
 
 The entrypoint stops the whole container when either process dies, so Docker restarts both.
 
@@ -34,12 +34,13 @@ The entrypoint stops the whole container when either process dies, so Docker res
 | `sources/__init__.py` | `SOURCES` registry (name -> module) |
 | `sources/base.py` | `FetchResult` (`listings`, `raw_count`, `http_status`, `page_ok`, `error`, `notice`; `outcome` is `ok`/`suspect`/`error`) |
 | `matching.py` | `match_key()`: the key that groups the same flat across sources (see "Grouping via `match_key`") |
-| `sources/kleinanzeigen.py`, `gewobag.py`, `howoge.py`, `inberlinwohnen.py` | one source each |
+| `sources/kleinanzeigen.py`, `gewobag.py`, `howoge.py`, `inberlinwohnen.py`, `vonovia.py`, `deutschewohnen.py`, `adler.py` | one source each |
+| `sources/vonovia_api.py` | shared base of `vonovia.py` and `deutschewohnen.py` (same group API): token, paging, entry -> listing; the two modules only pass a `Brand` |
 
 ### Store: tables and states
 
 Database `data/wohnungsmonitor.db`.
-- `listings` — `id` is `kleinanzeigen-<adid>`, `gewobag-<slug>`, `howoge-<uid>` or `inberlinwohnen-<id>`. `match_key` groups rows of the same flat (see below). `status` is `active` or `gone` (`gone_at`); `seen_at` NULL means "new" in the dashboard; `hidden_at` set means the user removed it (it never comes back, even if the source keeps delivering it); `missed_runs` counts consecutive complete cycles in which a "complete" source did not deliver it. Re-finding a listing only updates `last_seen_at` and changed fields, resets `missed_runs`, and turns `gone` back into `active` — `seen_at`/`hidden_at` are kept. Gone listings are deleted 30 days after `gone_at` (`Store.prune`), also hidden ones; that is the only deletion. There is no `max_listings_stored` any more.
+- `listings` — `id` is `kleinanzeigen-<adid>`, `gewobag-<slug>`, `howoge-<uid>`, `inberlinwohnen-<id>`, `vonovia-<wrk_id>`, `deutschewohnen-<wrk_id>` or `adler-<data-object-id>`. `match_key` groups rows of the same flat (see below). `status` is `active` or `gone` (`gone_at`); `seen_at` NULL means "new" in the dashboard; `hidden_at` set means the user removed it (it never comes back, even if the source keeps delivering it); `missed_runs` counts consecutive complete cycles in which a "complete" source did not deliver it. Re-finding a listing only updates `last_seen_at` and changed fields, resets `missed_runs`, and turns `gone` back into `active` — `seen_at`/`hidden_at` are kept. Gone listings are deleted 30 days after `gone_at` (`Store.prune`), also hidden ones; that is the only deletion. There is no `max_listings_stored` any more.
 - `runs` — one row per search fetch: `outcome` (`ok`/`suspect`/`error`), `http_status`, `raw_count` (before own filters), `kept_count`, `new_count`, `error`. Rows older than 14 days are pruned.
 - `source_state` — per source `next_due_at` and `last_housekeeping_label` (the night label of the last nightly check), so schedules survive restarts.
 - `problems` — open faults, one row per `(source, kind, subject)`; a source is unhealthy while it has any row. Kinds: `fetch` (subject = search name), `config` (config file invalid), `housekeeping` (nightly check unreliable).
@@ -70,6 +71,18 @@ Fetch pattern: a normal cycle fetches pages 1-2 only (newest flats). A **full ru
 
 `notice`: per search the in-memory state counts consecutive failed full runs (`full_failures`, last error in `full_error`; reset by a successful full run). From `FULL_FAILURES_BEFORE_NOTICE` = 3 on, every ok normal run returns a notice ("Voller Lauf n-mal in Folge gescheitert, zuletzt: ..."); a successful full run returns `""` (clears it); the failed runs themselves carry none.
 
+### Landlord sources: Vonovia, Deutsche Wohnen, Adler
+
+All three are `INVENTORY_MODE = "complete"` and each fetch returns Berlin's whole rental stock; there is no server-side area filter. `present_ids` is the stock before the collector's own filters (so a flat that merely stops matching the area filter is not treated as gone), and the filters run locally via `filters.area_match()`: `plz` (list of postcodes as text, numbers also accepted; missing/empty = all), `min_rooms`/`max_rooms` (missing = no bound; an unknown room count passes — better one too many than one missed). Keyword filters `exclude_keywords`/`exclude_title_keywords` default to none. Default configs use `DEFAULT_TARGET_PLZ` (32 postcodes around Prenzlauer Berg) and `min_rooms: 3`.
+
+**Vonovia / Deutsche Wohnen (`sources/vonovia_api.py`, `vonovia.py`, `deutschewohnen.py`).** Both brands use the same group API with different `Brand` values (origin, list path, `data_set`, detail URL base). A fetch is: GET `/api/real-estate/search-token?dataSet=...` for an access token, then the list endpoint with header `x-von-search-token`, 50 entries per page (`limit`/`offset`), at most `MAX_PAGES` = 10 pages; the list's `paging.info.count` ends the loop. The `requests.Session` lives only inside one `fetch_brand()` call (token and list calls must share cookies), never across fetches. IDs are `<name>-<wrk_id>`; entries without `wrk_id`/`slug` count as unreadable and entries that are not rentals (`vermarktungsart_miete != "1"`) are skipped. A token response without a token fails with step "Zugangsschlüssel" and no list call is made; HTTP errors fail with the step name and status; entries present but none readable -> `page_ok` False + WARNING; more than 10 pages -> failed (stock incomplete, nothing is marked gone).
+
+*Trap: 406.* The list endpoint answers HTTP 406 unless the full fixed parameter set (`COMMON_PARAMS` plus the brand's `extra_params`) is sent, even though those parameters filter nothing useful. Do not trim them.
+
+*Token use is approved, keep the interval modest.* Fetching a search token from the sites' token endpoint is a deliberate step the user explicitly approved on 2026-12-14. In return the poll interval must stay at roughly 15 minutes or more (default 1050 s, ±30 % jitter) — do not lower `check_interval_seconds` for these two sources.
+
+**Adler (`sources/adler.py`).** One GET of the server-rendered search page (all Berlin rentals in one response, `div.single-object` cards with `data-object-id`; ID `adler-<data-object-id>`). `page_ok` requires the counter `span.object-found-count`, at least one readable card if there are cards, and counter <= number of cards (otherwise the stock would be incomplete). Counter 0 with no cards is a valid empty result; a page without counter, or with cards but none readable, is not ok, so the stock is never wiped on a format change. Default interval 600 s.
+
 ### Grouping via `match_key`
 
 The same flat can arrive from a direct source (gewobag, howoge) and from inberlinwohnen, as separate rows. `matching.match_key(listing_id, url)` (stored in column `listings.match_key`, backfilled on start) is `"<domain>/<last path segment without .html, lowercase>"` for URLs on `gewobag.de` and `howoge.de` only; otherwise it is the listing id itself. Why only those two: the segment is the landlord's own object id there, identical in the direct source and in inberlinwohnen's deeplink. Other landlords' links are not safe to match (GESOBAU links have no path segment at all, WBM/degewo use other id schemes), and a wrong merge would hide a real flat, so they stay separate.
@@ -98,7 +111,7 @@ Nothing is marked gone in a run that is not `ok`; when in doubt, keep data. Gone
 
 ### Scheduling and Nachtruhe
 
-The runner ticks every 30 s; due times live in `source_state`, so restarts do not lose them. A source is due when `next_due_at` is reached (or is missing, or lies more than 2 intervals in the future) and it is not in quiet hours. Quiet hours default to 22:00–06:00 per source (`quiet_hours` in the config). The nightly check is due when the hour is at or after `housekeeping_hour` measured inside the quiet window and the current night has not had it yet — a restart at 03:00 catches it up. `check_interval_seconds` and `housekeeping_hour` are read from each source's own config file (defaults: kleinanzeigen 300 / 2, howoge 300, gewobag 300).
+The runner ticks every 30 s; due times live in `source_state`, so restarts do not lose them. A source is due when `next_due_at` is reached (or is missing, or lies more than 2 intervals in the future) and it is not in quiet hours. Quiet hours default to 22:00–06:00 per source (`quiet_hours` in the config). The nightly check is due when the hour is at or after `housekeeping_hour` measured inside the quiet window and the current night has not had it yet — a restart at 03:00 catches it up. `check_interval_seconds` and `housekeeping_hour` are read from each source's own config file (defaults: kleinanzeigen 300 / 2, howoge 300, gewobag 300; the default configs of vonovia and deutschewohnen use 1050, adler 600).
 
 ### Dashboard: one `Store` per request
 
@@ -111,6 +124,7 @@ The runner ticks every 30 s; due times live in `source_state`, so restarts do no
 - `gewobag_config.json` — Gewobag searches (`bezirke`, `zimmer_von`/`bis`, ...); auto-created if missing.
 - `howoge_config.json` — HOWOGE searches + `check_interval_seconds`; auto-created if missing.
 - `inberlinwohnen_config.json` — inberlinwohnen searches + `check_interval_seconds`; auto-created if missing.
+- `vonovia_config.json`, `deutschewohnen_config.json`, `adler_config.json` — landlord searches (`plz`, `min_rooms`, `max_rooms`, ...) + `check_interval_seconds` (1050 / 1050 / 600); auto-created if missing.
 - `collector.heartbeat` — ISO timestamp of the collector's last heartbeat (display only; the watchdog uses in-memory time).
 - `crawler.log` — shared rotating log (5 MB x 3) with the source in the prefix; tailed by `docker compose logs` and `/api/log`. `howoge_crawler.log` is no longer written.
 - `listings.json.migrated`, `howoge_listings.json.migrated` — leftovers of the one-time import: on first start with an empty database `migrate_legacy()` imports `listings.json`/`howoge_listings.json` (kleinanzeigen IDs get the `kleinanzeigen-` prefix; `is_new: false` becomes `seen_at = first_seen_at`) and renames the files. Unreadable files stay in place with an error in the log. `housekeeping_state.json` is obsolete.
@@ -148,7 +162,9 @@ HOWOGE searches: `kiez` (list of Berlin Bezirk names, passed to HOWOGE's API ser
 
 inberlinwohnen searches: `bezirke` (whole Bezirk names, case-insensitive; empty = all), `zimmer_von`/`zimmer_bis`, `wbs` (`"ja"`/`"nein"`), `gesamtmiete_bis`, optional `exclude_keywords`/`exclude_title_keywords` (default `[]`). All filters are client-side. One search is expected: the portal's whole stock is fetched per search, so more searches re-fetch the pages.
 
-The dashboard's config screen has a textarea per file (`/api/config?source=...`); saves are validated server-side (HTTP 400 with a German message on error).
+Vonovia / Deutsche Wohnen / Adler searches: `plz` (list of postcodes, empty/missing = all of Berlin), `min_rooms`/`max_rooms`, optional `exclude_keywords`/`exclude_title_keywords` (default `[]`). All client-side, see "Landlord sources".
+
+The dashboard's config screen (mobile and desktop) is generated from `config.SOURCE_LABELS` (display order = dict order; passed to the template as `source_labels` and as the JS constant `SOURCE_LABELS`), one textarea per file (`/api/config?source=...`); a new source needs an entry there; saves are validated server-side (HTTP 400 with a German message on error).
 
 ## Commands
 

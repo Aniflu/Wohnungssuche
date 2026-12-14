@@ -8,6 +8,8 @@ from collector.store import Store
 from conftest import listing
 from dashboard import create_app
 
+ALL = {"kleinanzeigen", "gewobag", "howoge", "inberlinwohnen", "vonovia",
+       "deutschewohnen", "adler"}
 T0 = datetime(2026, 12, 14, 10, 0)
 KEYS = {"id", "title", "price", "location", "description", "url", "image",
         "search_name", "source", "found_at", "is_new"}
@@ -154,8 +156,7 @@ def test_health_lists_all_sources(tmp_path, client):
     (tmp_path / "gewobag_config.json").write_text(json.dumps({"searches": [
         {"name": "G1"}, {"name": "alt", "source": "gewobag"}]}))
     data = client.get("/api/health").get_json()
-    assert set(data) == {"kleinanzeigen", "gewobag", "howoge", "inberlinwohnen",
-                         "collector"}
+    assert set(data) == ALL | {"collector"}
     # Namen kommen aus settings(): Altlast-Suche mit source=gewobag fehlt
     assert [s["name"] for s in data["gewobag"]["searches"]] == ["G1"]
     for source in set(data) - {"collector"}:
@@ -204,8 +205,7 @@ def test_routes_work_under_a_real_threaded_server(tmp_path):
     try:
         assert call("/api/stats")["total"] == 2
         assert len(call("/api/listings")) == 2
-        assert set(call("/api/health")) == {"kleinanzeigen", "gewobag", "howoge",
-                                            "inberlinwohnen", "collector"}
+        assert set(call("/api/health")) == ALL | {"collector"}
         assert call("/api/mark_seen", "POST") == {"ok": True}
         assert call("/api/stats")["new"] == 0
         assert call("/api/delete/kleinanzeigen-1", "DELETE") == {"ok": True}
@@ -242,3 +242,26 @@ def test_stats_count_flats_not_rows(tmp_path):
     stats = c.get("/api/stats").get_json()
     assert stats["total"] == 1 and stats["new"] == 1
     assert len(c.get("/api/listings").get_json()) == 1
+
+
+@pytest.mark.parametrize("source", sorted(ALL))
+def test_index_has_config_box_for_every_source(client, source):
+    html = client.get("/").get_data(as_text=True)
+    el = "config-json" if source == "kleinanzeigen" else f"config-json-{source}"
+    assert f'id="{el}"' in html
+    assert f"saveConfig('{source}')" in html
+
+
+def test_index_labels_new_sources(client):
+    html = client.get("/").get_data(as_text=True)
+    assert "Deutsche Wohnen" in html and "Vonovia" in html and "Adler" in html
+
+
+def test_index_source_labels_keep_display_order(client):
+    html = client.get("/").get_data(as_text=True)
+    line = next(l for l in html.splitlines() if l.startswith("const SOURCE_LABELS"))
+    assert [html_key for html_key in ("kleinanzeigen", "gewobag", "howoge",
+            "inberlinwohnen", "vonovia", "deutschewohnen", "adler")
+            if html_key in line] == sorted(
+        ("kleinanzeigen", "gewobag", "howoge", "inberlinwohnen", "vonovia",
+         "deutschewohnen", "adler"), key=line.index)

@@ -240,13 +240,13 @@ header {
   background: var(--surface2); border-radius: 10px; padding: 12px;
 }
 .config-info code { color: var(--accent2); font-size: 11px; }
-#config-json, #config-json-gewobag, #config-json-howoge, #config-json-inberlinwohnen {
+.config-screen textarea {
   width: 100%; background: var(--bg); border: 1px solid var(--border);
   border-radius: 10px; padding: 12px; color: var(--text);
   font-size: 11px; font-family: 'DM Mono', monospace; line-height: 1.7;
   outline: none; min-height: 320px; resize: vertical;
 }
-#config-json:focus, #config-json-gewobag:focus, #config-json-howoge:focus, #config-json-inberlinwohnen:focus { border-color: var(--accent); }
+.config-screen textarea:focus { border-color: var(--accent); }
 
 /* ── Log screen ──────────────────────────────────────── */
 .log-screen { padding: 12px 12px 20px; }
@@ -483,41 +483,18 @@ header {
   <!-- ── Screen: Konfiguration ── -->
   <div class="screen" id="screen-config">
     <div class="config-screen">
-      <h2>KONFIGURATION – KLEINANZEIGEN</h2>
       <div class="config-info">
-        Nach dem Speichern Crawler neu starten:<br>
-        <code>docker compose restart</code>
+        Änderungen werden beim nächsten Durchlauf übernommen.
       </div>
-      <textarea id="config-json" spellcheck="false"></textarea>
+      {% for key, label in source_labels.items() %}
+      <h2{% if not loop.first %} style="margin-top:24px"{% endif %}>KONFIGURATION – {{ label|upper }}</h2>
+      <textarea id="{{ 'config-json' if key == 'kleinanzeigen' else 'config-json-' ~ key }}" spellcheck="false"></textarea>
       <div style="margin-top:10px">
-        <button class="action-btn primary" onclick="saveConfig('kleinanzeigen')">
+        <button class="action-btn primary" onclick="saveConfig('{{ key }}')">
           <span class="action-icon">💾</span> Speichern
         </button>
       </div>
-
-      <h2 style="margin-top:24px">KONFIGURATION – GEWOBAG</h2>
-      <textarea id="config-json-gewobag" spellcheck="false"></textarea>
-      <div style="margin-top:10px">
-        <button class="action-btn primary" onclick="saveConfig('gewobag')">
-          <span class="action-icon">💾</span> Speichern
-        </button>
-      </div>
-
-      <h2 style="margin-top:24px">KONFIGURATION – HOWOGE</h2>
-      <textarea id="config-json-howoge" spellcheck="false"></textarea>
-      <div style="margin-top:10px">
-        <button class="action-btn primary" onclick="saveConfig('howoge')">
-          <span class="action-icon">💾</span> Speichern
-        </button>
-      </div>
-
-      <h2 style="margin-top:24px">KONFIGURATION – INBERLINWOHNEN</h2>
-      <textarea id="config-json-inberlinwohnen" spellcheck="false"></textarea>
-      <div style="margin-top:10px">
-        <button class="action-btn primary" onclick="saveConfig('inberlinwohnen')">
-          <span class="action-icon">💾</span> Speichern
-        </button>
-      </div>
+      {% endfor %}
     </div>
   </div>
 
@@ -686,7 +663,7 @@ function renderListings() {
   }
 }
 
-const SOURCE_LABELS = { kleinanzeigen: 'Kleinanzeigen', gewobag: 'Gewobag', howoge: 'HOWOGE', inberlinwohnen: 'inberlinwohnen' };
+const SOURCE_LABELS = {{ source_labels|tojson }};
 
 function cardHTML(l) {
   const time = l.found_at ? new Date(l.found_at).toLocaleString('de-DE') : '';
@@ -782,7 +759,7 @@ function showScreen(name) {
     document.getElementById('screen-' + s).classList.toggle('active', s === name);
     document.getElementById('nav-' + s).classList.toggle('active', s === name);
   });
-  if (name === 'config') { loadConfig('kleinanzeigen'); loadConfig('gewobag'); loadConfig('howoge'); loadConfig('inberlinwohnen'); }
+  if (name === 'config') Object.keys(SOURCE_LABELS).forEach(loadConfig);
   if (name === 'log')    loadLog();
 }
 
@@ -807,41 +784,20 @@ async function showDesktopTab(name, render = true) {
   if (name === 'listings') {
     renderListings();
   } else if (name === 'config') {
-    const r = await fetch('/api/config');
-    const cfg = await r.json();
-    const rg = await fetch('/api/config?source=gewobag');
-    const cfgGewobag = await rg.json();
-    const rh = await fetch('/api/config?source=howoge');
-    const cfgHowoge = await rh.json();
-    const ri = await fetch('/api/config?source=inberlinwohnen');
-    const cfgIbw = await ri.json();
+    const taStyle = "width:100%;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;color:var(--text);font-size:12px;font-family:'DM Mono',monospace;line-height:1.7;outline:none;min-height:300px;resize:vertical";
+    const boxes = Object.entries(SOURCE_LABELS).map(([key, label], i) => `
+        <h2 style="font-size:11px;letter-spacing:0.1em;color:var(--muted);margin:${i ? '20px' : '0'} 0 6px">${esc(label.toUpperCase())}</h2>
+        <textarea id="${configElId(key)}" spellcheck="false" style="${taStyle}"></textarea>
+        <div style="margin-top:12px">
+          <button class="action-btn primary" onclick="saveConfig('${key}')" style="max-width:200px">💾 Speichern</button>
+        </div>`).join('');
     dc.innerHTML = `
       <div style="padding:20px">
         <div class="config-info" style="margin-bottom:12px">
-          Nach dem Speichern Crawler neu starten:<br>
-          <code>docker compose restart</code>
-        </div>
-        <h2 style="font-size:11px;letter-spacing:0.1em;color:var(--muted);margin-bottom:6px">KLEINANZEIGEN</h2>
-        <textarea id="config-json" spellcheck="false" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;color:var(--text);font-size:12px;font-family:'DM Mono',monospace;line-height:1.7;outline:none;min-height:300px;resize:vertical">${JSON.stringify(cfg, null, 2)}</textarea>
-        <div style="margin-top:12px">
-          <button class="action-btn primary" onclick="saveConfig('kleinanzeigen')" style="max-width:200px">💾 Speichern</button>
-        </div>
-        <h2 style="font-size:11px;letter-spacing:0.1em;color:var(--muted);margin:20px 0 6px">GEWOBAG</h2>
-        <textarea id="config-json-gewobag" spellcheck="false" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;color:var(--text);font-size:12px;font-family:'DM Mono',monospace;line-height:1.7;outline:none;min-height:300px;resize:vertical">${JSON.stringify(cfgGewobag, null, 2)}</textarea>
-        <div style="margin-top:12px">
-          <button class="action-btn primary" onclick="saveConfig('gewobag')" style="max-width:200px">💾 Speichern</button>
-        </div>
-        <h2 style="font-size:11px;letter-spacing:0.1em;color:var(--muted);margin:20px 0 6px">HOWOGE</h2>
-        <textarea id="config-json-howoge" spellcheck="false" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;color:var(--text);font-size:12px;font-family:'DM Mono',monospace;line-height:1.7;outline:none;min-height:300px;resize:vertical">${JSON.stringify(cfgHowoge, null, 2)}</textarea>
-        <div style="margin-top:12px">
-          <button class="action-btn primary" onclick="saveConfig('howoge')" style="max-width:200px">💾 Speichern</button>
-        </div>
-        <h2 style="font-size:11px;letter-spacing:0.1em;color:var(--muted);margin:20px 0 6px">INBERLINWOHNEN</h2>
-        <textarea id="config-json-inberlinwohnen" spellcheck="false" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;color:var(--text);font-size:12px;font-family:'DM Mono',monospace;line-height:1.7;outline:none;min-height:300px;resize:vertical">${JSON.stringify(cfgIbw, null, 2)}</textarea>
-        <div style="margin-top:12px">
-          <button class="action-btn primary" onclick="saveConfig('inberlinwohnen')" style="max-width:200px">💾 Speichern</button>
-        </div>
+          Änderungen werden beim nächsten Durchlauf übernommen.
+        </div>${boxes}
       </div>`;
+    Object.keys(SOURCE_LABELS).forEach(loadConfig);
   } else if (name === 'log') {
     await loadLog();
   }

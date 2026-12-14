@@ -1,4 +1,4 @@
-"""Konfiguration der vier Quellen: Validierung, letzte gültige Fassung, atomares Schreiben."""
+"""Konfiguration der sieben Quellen: Validierung, letzte gültige Fassung, atomares Schreiben."""
 import copy
 import json
 import logging
@@ -12,11 +12,33 @@ DB_FILE = DATA_DIR / "wohnungsmonitor.db"
 LOG_FILE = DATA_DIR / "crawler.log"
 HEARTBEAT_FILE = DATA_DIR / "collector.heartbeat"
 
+# Anzeige-Reihenfolge im Dashboard = Reihenfolge dieses Dictionarys
+SOURCE_LABELS = {
+    "kleinanzeigen": "Kleinanzeigen",
+    "gewobag": "Gewobag",
+    "howoge": "HOWOGE",
+    "inberlinwohnen": "inberlinwohnen",
+    "vonovia": "Vonovia",
+    "deutschewohnen": "Deutsche Wohnen",
+    "adler": "Adler",
+}
+
+# Postleitzahlen von Prenzlauer Berg und Umgebung (Standard-Gebiet der Vermieter-Quellen)
+DEFAULT_TARGET_PLZ = [
+    "10405", "10407", "10409", "10435", "10437", "10439", "10115", "10117", "10119",
+    "10178", "10179", "13347", "13349", "13351", "13353", "13355", "13357", "13359",
+    "13086", "13088", "13089", "13156", "13158", "13187", "13189", "10243", "10245",
+    "10247", "10249", "10365", "10367", "10369",
+]
+
 CONFIG_FILENAMES = {
     "kleinanzeigen": "config.json",
     "gewobag": "gewobag_config.json",
     "howoge": "howoge_config.json",
     "inberlinwohnen": "inberlinwohnen_config.json",
+    "vonovia": "vonovia_config.json",
+    "deutschewohnen": "deutschewohnen_config.json",
+    "adler": "adler_config.json",
 }
 
 DEFAULT_CONFIGS: dict[str, dict] = {
@@ -74,6 +96,21 @@ DEFAULT_CONFIGS: dict[str, dict] = {
             }
         ],
         "check_interval_seconds": 300,
+    },
+    "vonovia": {
+        "searches": [{"name": "Vonovia – Prenzlauer Berg und Umgebung",
+                      "plz": list(DEFAULT_TARGET_PLZ), "min_rooms": 3}],
+        "check_interval_seconds": 1050,
+    },
+    "deutschewohnen": {
+        "searches": [{"name": "Deutsche Wohnen – Prenzlauer Berg und Umgebung",
+                      "plz": list(DEFAULT_TARGET_PLZ), "min_rooms": 3}],
+        "check_interval_seconds": 1050,
+    },
+    "adler": {
+        "searches": [{"name": "Adler – Prenzlauer Berg und Umgebung",
+                      "plz": list(DEFAULT_TARGET_PLZ), "min_rooms": 3}],
+        "check_interval_seconds": 600,
     },
 }
 
