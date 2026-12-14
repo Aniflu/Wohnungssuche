@@ -357,3 +357,37 @@ def test_notice_is_ignored_on_failed_result_and_none_changes_nothing(store):
     clock.now += timedelta(hours=1)
     runner.tick()
     assert [p["subject"] for p in store.problems("howoge") if p["kind"] == "housekeeping"] == ["s1"]
+
+
+def test_complete_source_with_check_alive_gets_it_passed(store):
+    clock = FakeClock(DAY)
+    store.upsert_listings([listing(id="gewobag-old", source="gewobag")], DAY - timedelta(days=1))
+    src = fake_source("gewobag", "complete", [ok("gewobag-1", source="gewobag")], alive="alive")
+    runner = make(store, clock, [src], {"gewobag": cfg()})
+    runner.tick()
+    clock.now += timedelta(hours=1)
+    runner.tick()
+    assert src.alive_calls == ["gewobag-old"]
+    assert "gewobag-old" in {i["id"] for i in store.active_listings("gewobag")}
+
+
+def test_housekeeping_exception_still_sets_the_night_stamp(store, caplog):
+    store.upsert_listings([listing(id="howoge-1", source="howoge")],
+                          NIGHT_0300 - timedelta(minutes=10))
+    clock = FakeClock(NIGHT_0300)
+    src = fake_source(results=[ok("howoge-1")], alive="alive")
+    runner = make(store, clock, [src], {"howoge": cfg()})
+    def boom(*a, **k):
+        raise RuntimeError("kaputt")
+    import collector.presence as presence
+    orig = presence.run_housekeeping
+    presence.run_housekeeping = boom
+    try:
+        runner.tick()
+    finally:
+        presence.run_housekeeping = orig
+    assert store.get_state("howoge")["last_housekeeping_label"] == "2026-12-14"
+    assert "kaputt" in caplog.text
+    clock.now += timedelta(seconds=30)
+    runner.tick()
+    assert src.alive_calls == []

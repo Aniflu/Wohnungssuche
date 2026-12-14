@@ -20,8 +20,17 @@ PAUSE_SECONDS = 3
 MAX_UNKNOWN_IN_A_ROW = 5  # so viele Prüfungen in Folge ohne Antwort: vermutlich Sperre, Lauf abbrechen
 
 
-def apply_complete_cycle(store, source: str, results: list, now: datetime) -> list[str]:
-    """Zählt einen Zyklus als "Inserat fehlt" nur, wenn jede Suche ok war."""
+MAX_GONE_SHARE = 0.3       # Bremse: mehr als dieser Anteil auf einmal weg -> Verdacht auf Sperre
+MIN_GONE_FOR_BRAKE = 3     # ...aber nur ab dieser Anzahl (kleine Bestände dürfen schrumpfen)
+
+
+def apply_complete_cycle(store, source: str, results: list, now: datetime,
+                         check_alive=None) -> list[str]:
+    """Zählt einen Zyklus als "Inserat fehlt" nur, wenn jede Suche ok war.
+
+    Mit `check_alive` wird ein Inserat an der Schwelle erst dann weg, wenn
+    seine Einzelseite "gone" meldet (alive/unknown: im Zweifel behalten).
+    """
     if any(r.outcome != "ok" for r in results):
         return []
     present: set[str] = set()
@@ -30,7 +39,11 @@ def apply_complete_cycle(store, source: str, results: list, now: datetime) -> li
             present |= r.present_ids
         else:
             present |= {item["id"] for item in r.listings}
-    gone = store.mark_missing(source, present, now)
+    keep_fn = None
+    if check_alive is not None:
+        def keep_fn(row):
+            return _status(check_alive, row) != "gone"
+    gone = store.mark_missing(source, present, now, keep_fn=keep_fn)
     for listing_id in gone:
         log.info("[%s] Inserat verschwunden (Suchergebnisse): %s", source, listing_id)
     return gone
@@ -108,6 +121,9 @@ def run_housekeeping(store, source: str, check_alive, now: datetime,
         if status != "alive":
             reason = (f"Kontrollanzeige {controls[0]['id']} ist bei der "
                       f"Wiederholungsprüfung am Ende {status}")
+            return _unreliable(store, source, checked, reason, now)
+        if len(gone) >= MIN_GONE_FOR_BRAKE and len(gone) > MAX_GONE_SHARE * len(active):
+            reason = f"{len(gone)} von {len(active)} wären weg – Bremse"
             return _unreliable(store, source, checked, reason, now)
         store.mark_gone(gone, now)
         for listing_id in gone:

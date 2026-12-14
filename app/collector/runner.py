@@ -83,14 +83,18 @@ class Runner:
 
     def _housekeeping(self, name, module, s, now) -> None:
         log.info("[%s] Nächtliche Prüfung beginnt", name)
-        result = presence.run_housekeeping(self.store, name, module.check_alive,
-                                           now, s["quiet"],
-                                           sleep_fn=self._housekeeping_sleep)
-        log.info("[%s] Nächtliche Prüfung: %d geprüft, %d verschwunden%s", name,
-                 result.checked, len(result.gone_ids),
-                 "" if result.reliable else f" (unzuverlässig: {result.reason})")
-        # Auch bei unzuverlässigem Ergebnis: ein Versuch pro Nacht
-        self.store.set_state(name, last_housekeeping_label=clock.night_label(now, s["quiet"]))
+        try:
+            result = presence.run_housekeeping(
+                self.store, name, module.check_alive, now, s["quiet"],
+                sleep_fn=self._housekeeping_sleep)
+            log.info("[%s] Nächtliche Prüfung: %d geprüft, %d verschwunden%s", name,
+                     result.checked, len(result.gone_ids),
+                     "" if result.reliable else f" (unzuverlässig: {result.reason})")
+        except Exception:
+            log.exception("[%s] Nächtliche Prüfung fehlgeschlagen", name)
+        finally:
+            # Auch bei Fehler/unzuverlässigem Ergebnis: ein Versuch pro Nacht
+            self.store.set_state(name, last_housekeeping_label=clock.night_label(now, s["quiet"]))
 
     def run_cycle(self, name: str, s: dict) -> None:
         module = self.sources[name]
@@ -102,8 +106,9 @@ class Runner:
                 results.append(self._run_search(name, module, search, s))
                 self._beat()
             if module.INVENTORY_MODE == "complete":
-                presence.apply_complete_cycle(self.store, name, results,
-                                              self.now_fn())
+                presence.apply_complete_cycle(
+                    self.store, name, results, self.now_fn(),
+                    check_alive=getattr(module, "check_alive", None))
         finally:
             # Auch bei Fehlern einplanen, sonst wird die Quelle alle 30 s abgerufen
             end = self.now_fn()

@@ -49,6 +49,44 @@ def test_missing_counter_resets_when_seen_again(store):
     assert store.mark_missing("howoge", set(), T3) == []
 
 
+def _missing_twice(store, keep_fn):
+    store.upsert_listings([listing(id="howoge-1", source="howoge")], T0)
+    store.mark_missing("howoge", set(), T1, keep_fn=keep_fn)
+    return store.mark_missing("howoge", set(), T2, keep_fn=keep_fn)
+
+
+def test_keep_fn_true_keeps_listing_and_resets_counter(store):
+    asked = []
+    def keep(row):
+        asked.append(row); return True
+    assert _missing_twice(store, keep) == []
+    assert [r["id"] for r in asked] == ["howoge-1"] and asked[0]["url"]
+    (row,) = store.active_listings("howoge")
+    assert row["missed_runs"] == 0
+    assert store.mark_missing("howoge", set(), T3, keep_fn=keep) == []   # erst nach zwei weiteren
+    assert len(asked) == 1
+
+
+def test_keep_fn_false_marks_gone(store):
+    assert _missing_twice(store, lambda row: False) == ["howoge-1"]
+    assert store.active_listings("howoge") == []
+
+
+def test_keep_fn_runs_outside_the_transaction(store):
+    def keep(row):
+        store.hide("howoge-1", T2)      # BEGIN IMMEDIATE schlaegt in offener Transaktion fehl
+        return False
+    assert _missing_twice(store, keep) == ["howoge-1"]
+
+
+def test_listing_refound_while_keep_fn_runs_is_not_clobbered(store):
+    def keep(row):
+        store.upsert_listings([listing(id="howoge-1", source="howoge")], T3)
+        return False
+    assert _missing_twice(store, keep) == []
+    assert len(store.active_listings("howoge")) == 1
+
+
 def test_mark_missing_only_touches_its_source(store):
     store.upsert_listings([listing()], T0)
     store.mark_missing("howoge", set(), T1); store.mark_missing("howoge", set(), T2)

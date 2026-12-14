@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from collector.presence import (MAX_UNKNOWN_IN_A_ROW, PAUSE_SECONDS, apply_complete_cycle,
+from collector.presence import (MAX_GONE_SHARE, MAX_UNKNOWN_IN_A_ROW, MIN_GONE_FOR_BRAKE, PAUSE_SECONDS, apply_complete_cycle,
                                 run_housekeeping)
 from collector.sources.base import FetchResult
 from conftest import listing
@@ -79,15 +79,15 @@ def test_housekeeping_trusts_results_when_controls_are_alive(store):
     seed(store)
 
     def checker(item):
-        if item["id"].startswith("kleinanzeigen-old") and int(item["id"][-1]) < 8:
+        if item["id"].startswith("kleinanzeigen-old") and int(item["id"][-1]) < 2:
             return "gone"
         return "alive"
 
     r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
-    assert r.reliable and len(r.gone_ids) == 8  # 80 % weg ist ok, keine 30-%-Bremse
+    assert r.reliable and len(r.gone_ids) == 2
     assert r.checked == 13  # 12 Anzeigen + Wiederholungsprüfung der Kontrolle
     assert store.problems("kleinanzeigen") == []
-    assert len(store.active_listings("kleinanzeigen")) == 4
+    assert len(store.active_listings("kleinanzeigen")) == 10
 
 
 def test_housekeeping_marks_nothing_when_a_control_looks_gone(store):
@@ -300,3 +300,69 @@ def test_unknown_streak_is_reset_by_an_answer(store):
     seq = iter(["alive", "alive", "alive"] + ["unknown"] * 4 + ["alive"] + ["unknown"] * 4 + ["alive"] * 10)
     r = run_housekeeping(store, "kleinanzeigen", lambda i: next(seq), NIGHT, Q, sleep_fn=no_sleep)
     assert r.reliable
+
+
+def _gone_checker(n_gone):
+    def checker(item):
+        i = item["id"]
+        return "gone" if i.startswith("kleinanzeigen-old") and int(i[-1]) < n_gone else "alive"
+    return checker
+
+
+def test_brake_blocks_mass_removal(store):
+    seed(store, old=8, fresh=2)             # 10 aktiv, 4 waeren weg (40 %)
+    r = run_housekeeping(store, "kleinanzeigen", _gone_checker(4), NIGHT, Q, sleep_fn=no_sleep)
+    assert not r.reliable and r.gone_ids == []
+    assert "4 von 10 wären weg" in r.reason and "Bremse" in r.reason
+    assert len(store.active_listings("kleinanzeigen")) == 10
+    assert [p["kind"] for p in store.problems("kleinanzeigen")] == ["housekeeping"]
+
+
+def test_brake_does_not_apply_below_minimum(store):
+    seed(store, old=8, fresh=2)             # 2 von 10 weg
+    r = run_housekeeping(store, "kleinanzeigen", _gone_checker(2), NIGHT, Q, sleep_fn=no_sleep)
+    assert r.reliable and len(r.gone_ids) == 2
+
+
+def test_brake_does_not_apply_to_tiny_stock(store):
+    seed(store, old=2, fresh=0)
+    store.upsert_listings([listing(id="kleinanzeigen-c")], NIGHT - timedelta(minutes=5))
+    r = run_housekeeping(store, "kleinanzeigen", _gone_checker(2), NIGHT, Q, sleep_fn=no_sleep)
+    assert r.reliable and len(r.gone_ids) == 2   # 2 von 3 weg, aber unter der Mindestzahl
+
+
+def test_brake_constants():
+    assert MAX_GONE_SHARE == 0.3 and MIN_GONE_FOR_BRAKE == 3
+
+
+def _complete_store(store):
+    store.upsert_listings([listing(id="gewobag-1", source="gewobag"),
+                           listing(id="gewobag-2", source="gewobag")], T0)
+
+
+def _gw_ok(*ids):
+    return FetchResult([listing(id=i, source="gewobag") for i in ids], len(ids), 200, True)
+
+
+def test_check_alive_alive_or_unknown_keeps_gone_removes(store):
+    _complete_store(store)
+    asked = []
+    def check(item):
+        asked.append(item["id"])
+        return {"gewobag-1": "alive", "gewobag-2": "gone"}[item["id"]]
+    assert apply_complete_cycle(store, "gewobag", [_gw_ok()], t(1), check) == []
+    assert asked == []                           # unter der Schwelle: keine Einzelabfrage
+    assert apply_complete_cycle(store, "gewobag", [_gw_ok()], t(2), check) == ["gewobag-2"]
+    assert sorted(asked) == ["gewobag-1", "gewobag-2"]
+    assert [i["id"] for i in store.active_listings("gewobag")] == ["gewobag-1"]
+
+
+def test_check_alive_unknown_or_raising_keeps(store):
+    _complete_store(store)
+    def check(item):
+        if item["id"] == "gewobag-1":
+            raise RuntimeError("x")
+        return "unknown"
+    for i in (1, 2):
+        assert apply_complete_cycle(store, "gewobag", [_gw_ok()], t(i), check) == []
+    assert len(store.active_listings("gewobag")) == 2
