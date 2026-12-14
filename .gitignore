@@ -17,3 +17,6 @@ Thumbs.db
 
 # Subagent-driven-development Fortschritts-Ledger (Scratch, nicht versioniert)
 .superpowers/
+
+# Pytest
+.pytest_cache/
