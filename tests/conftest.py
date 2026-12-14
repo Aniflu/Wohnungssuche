@@ -74,3 +74,29 @@ def capture_get(monkeypatch, module, status=200, text="", **kw):
 
     monkeypatch.setattr(module.requests, "get", fake_get)
     return seen
+
+
+class FakeSession:
+    """Ersatz für requests.Session: gibt die Antworten der Reihe nach zurück
+    und merkt sich die Aufrufe als (url, kwargs)."""
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def get(self, url, **kw):
+        self.calls.append((url, kw))
+        item = self.responses.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False

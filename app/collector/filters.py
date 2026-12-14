@@ -74,3 +74,23 @@ def apply_keyword_filter(listings: list, search: dict) -> list:
         else:
             kept.append(l)
     return kept
+
+
+def area_match(plz, rooms, search: dict) -> bool:
+    """Gebietsfilter für Quellen, die den ganzen Bestand liefern: Postleitzahl
+    aus search["plz"] (fehlt/leer = jede) und Zimmer zwischen min_rooms und
+    max_rooms (fehlt = keine Grenze). Unbekannte Zimmerzahl passt – lieber
+    eins zu viel als eins verpasst. PLZ werden als Text verglichen, in der
+    Konfiguration sind auch Zahlen erlaubt."""
+    wanted = {str(p).strip() for p in (search.get("plz") or [])}
+    if wanted and str(plz).strip() not in wanted:
+        return False
+    if rooms is None:
+        return True
+    min_rooms = search.get("min_rooms")
+    max_rooms = search.get("max_rooms")
+    if min_rooms is not None and rooms < min_rooms:
+        return False
+    if max_rooms is not None and rooms > max_rooms:
+        return False
+    return True
