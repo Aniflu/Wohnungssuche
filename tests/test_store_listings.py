@@ -1,0 +1,71 @@
+from datetime import datetime, timedelta
+
+from collector.store import Store
+from conftest import listing
+
+T0 = datetime(2026, 12, 14, 10)
+T1 = T0 + timedelta(minutes=5)
+T2 = T1 + timedelta(minutes=5)
+T3 = T2 + timedelta(minutes=5)
+
+
+def test_new_listing_is_new_and_visible(store):
+    assert store.upsert_listings([listing()], T0) == 1
+    (row,) = store.visible_listings()
+    assert row["is_new"] is True and row["found_at"] == T0.isoformat()
+
+
+def test_refound_listing_keeps_seen_and_first_seen(store):
+    store.upsert_listings([listing(price="1.000 €")], T0); store.mark_all_seen(T0)
+    assert store.upsert_listings([listing(price="950 €")], T1) == 0
+    (row,) = store.visible_listings()
+    assert row["is_new"] is False and row["price"] == "950 €" and row["found_at"] == T0.isoformat()
+
+
+def test_new_stays_new_across_refinds(store):                      # bug 4
+    store.upsert_listings([listing()], T0); store.upsert_listings([listing()], T1)
+    assert store.visible_listings()[0]["is_new"] is True
+
+
+def test_hidden_listing_does_not_come_back(store):                 # bug 2
+    store.upsert_listings([listing()], T0)
+    assert store.hide("kleinanzeigen-1", T0) is True
+    assert store.upsert_listings([listing()], T1) == 0 and store.visible_listings() == []
+    assert store.hide("nope", T0) is False
+
+
+def test_missing_twice_is_gone_and_return_revives(store):
+    store.upsert_listings([listing(id="howoge-1", source="howoge")], T0)
+    assert store.mark_missing("howoge", set(), T1) == []
+    assert store.mark_missing("howoge", set(), T2) == ["howoge-1"]
+    assert store.visible_listings() == []
+    store.upsert_listings([listing(id="howoge-1", source="howoge")], T3)
+    assert len(store.visible_listings()) == 1 and store.visible_listings()[0]["found_at"] == T0.isoformat()
+
+
+def test_missing_counter_resets_when_seen_again(store):
+    store.upsert_listings([listing(id="howoge-1", source="howoge")], T0)
+    store.mark_missing("howoge", set(), T1); store.upsert_listings([listing(id="howoge-1", source="howoge")], T2)
+    assert store.mark_missing("howoge", set(), T3) == []
+
+
+def test_mark_missing_only_touches_its_source(store):
+    store.upsert_listings([listing()], T0)
+    store.mark_missing("howoge", set(), T1); store.mark_missing("howoge", set(), T2)
+    assert len(store.visible_listings()) == 1
+
+
+def test_none_and_missing_fields_become_empty_strings(store):      # Review Focus 2
+    store.upsert_listings([{"id": "gewobag-x", "source": "gewobag", "title": None, "search_name": "s"}], T0)
+    (row,) = store.visible_listings()
+    assert row["title"] == "" and row["price"] == "" and row["image"] == ""
+
+
+def test_duplicate_ids_in_one_call_count_once(store):
+    assert store.upsert_listings([listing(), listing()], T0) == 1
+
+
+def test_second_connection_can_write_while_first_is_open(tmp_path):  # Review Focus 1
+    a, b = Store(tmp_path / "t.db"), Store(tmp_path / "t.db")
+    a.upsert_listings([listing()], T0)
+    assert b.hide("kleinanzeigen-1", T1) is True and a.visible_listings() == []
