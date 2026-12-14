@@ -9,7 +9,7 @@ from conftest import listing
 from dashboard import create_app
 
 ALL = {"kleinanzeigen", "gewobag", "howoge", "inberlinwohnen", "vonovia",
-       "deutschewohnen", "adler"}
+       "deutschewohnen", "adler", "immoscout24"}
 T0 = datetime(2026, 12, 14, 10, 0)
 KEYS = {"id", "title", "price", "location", "description", "url", "image",
         "search_name", "source", "found_at", "is_new"}
@@ -255,13 +255,14 @@ def test_index_has_config_box_for_every_source(client, source):
 def test_index_labels_new_sources(client):
     html = client.get("/").get_data(as_text=True)
     assert "Deutsche Wohnen" in html and "Vonovia" in html and "Adler" in html
+    assert "ImmoScout24" in html
 
 
 def test_index_source_labels_keep_display_order(client):
     html = client.get("/").get_data(as_text=True)
     line = next(l for l in html.splitlines() if l.startswith("const SOURCE_LABELS"))
     assert [html_key for html_key in ("kleinanzeigen", "gewobag", "howoge",
-            "inberlinwohnen", "vonovia", "deutschewohnen", "adler")
+            "inberlinwohnen", "vonovia", "deutschewohnen", "adler", "immoscout24")
             if html_key in line] == sorted(
         ("kleinanzeigen", "gewobag", "howoge", "inberlinwohnen", "vonovia",
-         "deutschewohnen", "adler"), key=line.index)
+         "deutschewohnen", "adler", "immoscout24"), key=line.index)

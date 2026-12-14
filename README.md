@@ -1,6 +1,6 @@
 # 🏠 Wohnungsmonitor
 
-Wohnungs-Sammler (Ebay Kleinanzeigen + Gewobag + HOWOGE + inberlinwohnen.de + Vonovia + Deutsche Wohnen + Adler) mit Web-Dashboard für den Heimserver.  
+Wohnungs-Sammler (Ebay Kleinanzeigen + Gewobag + HOWOGE + inberlinwohnen.de + Vonovia + Deutsche Wohnen + Adler + ImmoScout24) mit Web-Dashboard für den Heimserver.  
 Läuft als Docker-Container, Dashboard erreichbar im lokalen Netzwerk.
 
 ## Voraussetzungen
@@ -198,12 +198,29 @@ Beispiel-Inhalt von `data/vonovia_config.json` (die Postleitzahlenliste ist hier
 
 Die IDs lauten `vonovia-<id>`, `deutschewohnen-<id>` und `adler-<id>`.
 
+### ImmoScout24 konfigurieren
+
+Quelle über die App-Schnittstelle von immobilienscout24.de, Konfigurationsdatei `data/immoscout24_config.json`, eigener Abschnitt im Dashboard. Standard: 600 Sekunden Intervall (mindestens 300; kleinere Werte lehnt der Sammler ab und behält die letzte gültige Fassung), Gebiet „Prenzlauer Berg und Umgebung“ mit mindestens 3 Zimmern. Die Quelle ist inoffiziell; wird die App-Kennung abgelehnt, kommt HTTP 200 ohne JSON, und im Log steht eine Warnung. Dann muss die Kennung aktualisiert werden (Referenz: das Projekt Fredy, `lib/services/immoscout/mobileApi.js`).
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `plz` | string[] | Postleitzahlen, die gewünscht sind. Leer oder fehlend: ganz Berlin |
+| `min_rooms` / `max_rooms` | number | Zimmeranzahl-Bereich; fehlt eine Grenze, gilt sie nicht. Ist die Zimmerzahl eines Inserats unbekannt, bleibt es drin |
+| `exclude_keywords` | string[] | Stichwörter, die im Titel oder der Beschreibung nicht vorkommen dürfen. Fehlt das Feld, gelten die Standardausschlüsse (möbliert, Zwischenmiete, WG-Zimmer, befristet u. a.) ohne „Nachmieter“ |
+| `exclude_title_keywords` | string[] | Stichwörter, die im Titel nicht vorkommen dürfen. Standard leer |
+| `check_interval_seconds` | int | Eigenes Poll-Intervall (Standard 600, Minimum 300) |
+| `housekeeping_hour` | int | Stunde der nächtlichen Prüfung (Standard 2) |
+
+Die Quelle liefert nur die erste Trefferseite (die 100 neuesten Inserate). Ein Inserat, das dort fehlt, gilt deshalb nicht als verschwunden; verschwundene Inserate erkennt die nächtliche Einzelprüfung. Dabei gilt ein Inserat nur bei HTTP 404 als weg; andere Antworten (Sperre, Fehler) lassen es unverändert.
+
+Die IDs lauten `immoscout24-<id>`.
+
 ### Verschwundene Inserate und nächtliche Prüfung
 
 Nichts wird mehr aus der Datenbank gelöscht, nur weil es fehlt: verschwundene Inserate bekommen den Status `gone` (erscheinen nicht mehr im Dashboard, kommen aber zurück, sobald sie wieder gefunden werden) und werden 30 Tage später endgültig gelöscht. Im Zweifel bleiben Daten erhalten – in einem Lauf, der nicht `ok` war, wird nie etwas als verschwunden markiert.
 
 - **Gewobag, HOWOGE, inberlinwohnen, Vonovia, Deutsche Wohnen und Adler** liefern bei jedem Abruf den gesamten passenden Bestand (bei inberlinwohnen über die Id-Liste des Portals, siehe oben). Fehlt ein Inserat in zwei aufeinanderfolgenden Durchgängen, in denen jede Suche der Quelle `ok` meldete (bei inberlinwohnen zählen auch die normalen Zwei-Seiten-Durchgänge, nicht nur der tägliche volle Lauf), gilt es als verschwunden. Hat eine Quelle gar keine Suche mehr, werden ihre Inserate nach zwei Durchgängen als verschwunden markiert (umkehrbar).
-- **Kleinanzeigen** zeigt nur die erste Trefferseite, daher prüft der Sammler einmal pro Nacht (innerhalb der Nachtruhe, ab `housekeeping_hour`, Standard 2 Uhr, lokale Containerzeit) jedes aktive Inserat einzeln darauf, ob es gelöscht, deaktiviert oder abgelaufen ist. Vorher läuft eine **Kontrollprobe**: Bis zu drei Inserate, die in den letzten 3 Stunden aktiver Zeit noch in den Suchergebnissen standen, müssen als online erkannt werden – sonst wird nichts markiert (z. B. bei einer IP-Sperre) und die Quelle als gestört gemeldet. Wäre am Ende etwas zu markieren, wird die neueste Kontrollanzeige noch einmal geprüft; ist sie dann nicht mehr online, wird ebenfalls nichts markiert. Ergebnisse stehen in `data/crawler.log`.
+- **Kleinanzeigen** und **ImmoScout24** zeigen nur die erste Trefferseite, daher prüft der Sammler einmal pro Nacht (innerhalb der Nachtruhe, ab `housekeeping_hour`, Standard 2 Uhr, lokale Containerzeit) jedes aktive Inserat einzeln darauf, ob es gelöscht, deaktiviert oder abgelaufen ist. Vorher läuft eine **Kontrollprobe**: Bis zu drei Inserate, die in den letzten 3 Stunden aktiver Zeit noch in den Suchergebnissen standen, müssen als online erkannt werden – sonst wird nichts markiert (z. B. bei einer IP-Sperre) und die Quelle als gestört gemeldet. Wäre am Ende etwas zu markieren, wird die neueste Kontrollanzeige noch einmal geprüft; ist sie dann nicht mehr online, wird ebenfalls nichts markiert. Ergebnisse stehen in `data/crawler.log`.
 
 ### Gesundheit der Quellen (`/api/health`)
 
@@ -211,7 +228,7 @@ Nichts wird mehr aus der Datenbank gelöscht, nur weil es fehlt: verschwundene I
 curl -s http://<server-ip>:5000/api/health
 ```
 
-Je Quelle (`kleinanzeigen`, `gewobag`, `howoge`, `inberlinwohnen`, `vonovia`, `deutschewohnen`, `adler`) liefert die Antwort:
+Je Quelle (`kleinanzeigen`, `gewobag`, `howoge`, `inberlinwohnen`, `vonovia`, `deutschewohnen`, `adler`, `immoscout24`) liefert die Antwort:
 
 - `healthy` – `true`, solange keine Störung offen ist.
 - `problems` – offene Störungen mit `kind` (`fetch`: eine Suche liefert seit über 30 Minuten aktiver Zeit und mindestens 3 Versuchen keinen gültigen Abruf; `config`: die Config-Datei ist ungültig; `housekeeping`: die nächtliche Prüfung war unklar, bei inberlinwohnen mit Suchname als `subject` und Detail „Bestandsabgleich: …“, wenn die vollen Läufe wiederholt scheitern), `subject` (Suchname bei `fetch`), `since` und `detail` (Klartext).
@@ -276,7 +293,8 @@ wohnungsmonitor/
 │   │       ├── vonovia_api.py   # gemeinsamer Unterbau von Vonovia und Deutsche Wohnen
 │   │       ├── vonovia.py
 │   │       ├── deutschewohnen.py
-│   │       └── adler.py
+│   │       ├── adler.py
+│   │       └── immoscout24.py
 │   ├── dashboard.py          # Flask Web-Server (API über den Store)
 │   └── templates/
 │       └── index.html        # Dashboard UI (Mobile + Desktop)
@@ -290,6 +308,7 @@ wohnungsmonitor/
 │   ├── vonovia_config.json        # Vonovia-Konfiguration
 │   ├── deutschewohnen_config.json # Deutsche-Wohnen-Konfiguration
 │   ├── adler_config.json          # Adler-Konfiguration
+│   ├── immoscout24_config.json    # ImmoScout24-Konfiguration
 │   ├── collector.heartbeat       # Herzschlag des Sammlers (Zeitstempel)
 │   ├── crawler.log               # gemeinsames Log aller Quellen (rotierend)
 │   └── *.json.migrated           # Reste der einmaligen Übernahme alter Daten (listings.json, howoge_listings.json)

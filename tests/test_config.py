@@ -133,13 +133,29 @@ def test_legacy_gewobag_entry_in_config_json_is_dropped(tmp_path, caplog):
     assert len(warnings) == 1 and "Altlast" in warnings[0].getMessage()
 
 
-@pytest.mark.parametrize("source", ["vonovia", "deutschewohnen", "adler"])
-def test_new_default_configs_are_valid_and_written(tmp_path, source):
+@pytest.mark.parametrize("source,interval", [("vonovia", 1050), ("deutschewohnen", 1050),
+                                             ("adler", 600), ("immoscout24", 600)])
+def test_new_default_configs_are_valid_and_written(tmp_path, source, interval):
     cfg, err = ConfigCache(tmp_path).load(source)
     assert err is None and (tmp_path / CONFIG_FILENAMES[source]).exists()
     s = settings(cfg)
     assert s["searches"][0]["plz"] == DEFAULT_TARGET_PLZ and s["searches"][0]["min_rooms"] == 3
-    assert s["interval"] == (600 if source == "adler" else 1050)
+    assert s["interval"] == interval
+
+
+def test_immoscout24_default_config_has_no_keyword_override():
+    cfg = DEFAULT_CONFIGS["immoscout24"]
+    assert cfg == {"searches": [{"name": "ImmoScout24 – Prenzlauer Berg und Umgebung",
+                                 "plz": list(DEFAULT_TARGET_PLZ), "min_rooms": 3}],
+                   "check_interval_seconds": 600, "housekeeping_hour": 2}
+    assert "exclude_keywords" not in cfg["searches"][0]
+
+
+def test_immoscout24_interval_floor():
+    cfg = {"searches": [], "check_interval_seconds": 299}
+    msg = validate_config(cfg, "immoscout24")
+    assert msg and "300" in msg
+    assert validate_config({**cfg, "check_interval_seconds": 300}, "immoscout24") is None
 
 
 def test_every_source_has_label_config_and_module():
@@ -157,7 +173,8 @@ def test_landlord_interval_below_900_is_rejected(source):
 
 
 @pytest.mark.parametrize("source,expected", [("vonovia", 1050), ("deutschewohnen", 1050),
-                                             ("adler", 600), ("howoge", 300)])
+                                             ("adler", 600), ("howoge", 300),
+                                             ("immoscout24", 600)])
 def test_settings_default_interval_per_source(source, expected):
     assert settings({"searches": []}, source)["interval"] == expected
     assert settings({"searches": []})["interval"] == 300

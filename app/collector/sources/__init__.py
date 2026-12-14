@@ -1,5 +1,5 @@
 from collector.sources import (adler, deutschewohnen, gewobag, howoge,
-                               inberlinwohnen, kleinanzeigen, vonovia)
+                               immoscout24, inberlinwohnen, kleinanzeigen, vonovia)
 
 SOURCES = {
     kleinanzeigen.NAME: kleinanzeigen,
@@ -9,4 +9,5 @@ SOURCES = {
     vonovia.NAME: vonovia,
     deutschewohnen.NAME: deutschewohnen,
     adler.NAME: adler,
+    immoscout24.NAME: immoscout24,
 }

@@ -21,6 +21,7 @@ SOURCE_LABELS = {
     "vonovia": "Vonovia",
     "deutschewohnen": "Deutsche Wohnen",
     "adler": "Adler",
+    "immoscout24": "ImmoScout24",
 }
 
 # Postleitzahlen von Prenzlauer Berg und Umgebung (Standard-Gebiet der Vermieter-Quellen)
@@ -39,6 +40,7 @@ CONFIG_FILENAMES = {
     "vonovia": "vonovia_config.json",
     "deutschewohnen": "deutschewohnen_config.json",
     "adler": "adler_config.json",
+    "immoscout24": "immoscout24_config.json",
 }
 
 DEFAULT_CONFIGS: dict[str, dict] = {
@@ -112,6 +114,12 @@ DEFAULT_CONFIGS: dict[str, dict] = {
                       "plz": list(DEFAULT_TARGET_PLZ), "min_rooms": 3}],
         "check_interval_seconds": 600,
     },
+    "immoscout24": {
+        "searches": [{"name": "ImmoScout24 – Prenzlauer Berg und Umgebung",
+                      "plz": list(DEFAULT_TARGET_PLZ), "min_rooms": 3}],
+        "check_interval_seconds": 600,
+        "housekeeping_hour": 2,
+    },
 }
 
 
@@ -123,8 +131,8 @@ def _is_hour(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 23
 
 
-# Vonovia und Deutsche Wohnen: Zugangsschlüssel-Abruf ist nur mit mäßiger Frequenz gebilligt
-MIN_INTERVAL_BY_SOURCE = {"vonovia": 900, "deutschewohnen": 900}
+# Quellen mit Mindesttakt: Vonovia und Deutsche Wohnen (Zugangsschlüssel-Abruf), ImmoScout24 (inoffizielle Schnittstelle)
+MIN_INTERVAL_BY_SOURCE = {"vonovia": 900, "deutschewohnen": 900, "immoscout24": 300}
 
 
 def validate_config(cfg: object, source: str | None = None) -> str | None:
@@ -151,7 +159,7 @@ def validate_config(cfg: object, source: str | None = None) -> str | None:
         minimum = MIN_INTERVAL_BY_SOURCE.get(source)
         if minimum and value < minimum:
             return (f"Das Feld 'check_interval_seconds' muss für diese Quelle mindestens "
-                    f"{minimum} betragen (Zugangsschlüssel-Abruf, mäßige Frequenz).")
+                    f"{minimum} betragen (inoffizielle Schnittstelle, mäßige Frequenz).")
     if "quiet_hours" in cfg:
         value = cfg["quiet_hours"]
         if not (isinstance(value, list) and len(value) == 2
