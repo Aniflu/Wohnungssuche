@@ -1,0 +1,110 @@
+{
+ "immoobjects": [
+  {
+   "uid": 8483,
+   "title": "Franz-Schmidt-Straße 13, 13125 Berlin",
+   "image": "/fileadmin/promos/downloadedImages/b0662810a694f06650b5f5ba10886f89_w480.jpeg",
+   "district": "Buch",
+   "rent": 1053,
+   "area": 55,
+   "rooms": 2,
+   "wbs": "nein",
+   "features": [
+    "Terrasse",
+    "Bad mit Dusche",
+    "Bad mit Fenster",
+    "offene Küche",
+    "Fußbodenheizung",
+    "Zentralheizung",
+    "KabelTV-Anschluss",
+    "Abstellraum in der Wohnung"
+   ],
+   "coordinates": {
+    "lat": "52.6328667",
+    "lng": "13.4965458"
+   },
+   "icon": "icon-Figures-haus_full",
+   "link": "/immobiliensuche/wohnungssuche/detail/1770-24035-55.html",
+   "favorite": false,
+   "notice": "Wohnung in Berlin"
+  },
+  {
+   "uid": 10309,
+   "title": "Franz-Schmidt-Straße 13, 13125 Berlin",
+   "image": "/fileadmin/promos/downloadedImages/b0662810a694f06650b5f5ba10886f89_w480.jpeg",
+   "district": "Buch",
+   "rent": 935.2,
+   "area": 78,
+   "rooms": 3,
+   "wbs": "ja",
+   "features": [
+    "WBS erforderlich",
+    "Balkon/Loggia",
+    "Bad mit Badewanne",
+    "offene Küche",
+    "Fußbodenheizung",
+    "Zentralheizung",
+    "KabelTV-Anschluss",
+    "barrierefrei",
+    "Abstellraum in der Wohnung"
+   ],
+   "coordinates": {
+    "lat": "52.6328667",
+    "lng": "13.4965458"
+   },
+   "icon": "icon-Figures-haus_full",
+   "link": "/immobiliensuche/wohnungssuche/detail/1770-24035-57.html",
+   "favorite": false,
+   "notice": "Wohnung in Berlin"
+  },
+  {
+   "uid": 10418,
+   "title": "Schwanebecker Chaussee 26, 13125 Berlin",
+   "image": "/fileadmin/promos/downloadedImages/268d875731cc9594fdd089ef278ef1b1_w480.jpeg",
+   "district": "Buch",
+   "rent": 1030,
+   "area": 62,
+   "rooms": 3,
+   "wbs": "nein",
+   "features": [
+    "Bad mit Fenster",
+    "Linoleum Fußboden",
+    "Zentralheizung",
+    "KabelTV-Anschluss",
+    "Mieterkeller"
+   ],
+   "coordinates": {
+    "lat": "52.6341239",
+    "lng": "13.5101956"
+   },
+   "icon": "icon-Figures-haus_full",
+   "link": "/immobiliensuche/wohnungssuche/detail/1771-14511-50.html",
+   "favorite": false,
+   "notice": "Wohnung in Berlin"
+  },
+  {
+   "uid": 10490,
+   "title": "Karower Chaussee 127, 13125 Berlin",
+   "image": "/fileadmin/promos/downloadedImages/ffe79ac24cddbbd06d160534b0ea39b9_w480.jpeg",
+   "district": "Buch",
+   "rent": 701.13,
+   "area": 56.88,
+   "rooms": 3,
+   "wbs": "ja",
+   "features": [
+    "WBS erforderlich",
+    "Balkon/Loggia",
+    "KabelTV-Anschluss",
+    "Mieterkeller"
+   ],
+   "coordinates": {
+    "lat": "52.6241417",
+    "lng": "13.4945049"
+   },
+   "icon": "icon-Figures-haus_full",
+   "link": "/immobiliensuche/wohnungssuche/detail/1770-24031-134.html",
+   "favorite": false,
+   "notice": "WBS 100 bis 160 für 2-3 Personen erforderlich"
+  }
+ ]
+}
