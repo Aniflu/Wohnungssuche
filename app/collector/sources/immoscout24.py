@@ -115,6 +115,7 @@ def parse(text: str, search: dict) -> tuple[list, int, bool]:
 
     candidates = []
     readable = 0
+    with_plz = 0
     unreadable = 0
     for entry in entries:
         try:
@@ -129,17 +130,22 @@ def parse(text: str, search: dict) -> tuple[list, int, bool]:
             log.debug(f"[{NAME}] Eintrag nicht lesbar: {e}")
             continue
         readable += 1
+        with_plz += plz is not None
         if filters.area_match(plz, rooms, search):
             candidates.append(listing)
     if unreadable:
         log.warning(f"[{NAME}] [{name}] {unreadable} Einträge nicht lesbar")
 
     page_ok = True
-    if total > 0 and not entries:
-        log.warning(f"[{NAME}] [{name}] {total} Treffer gemeldet, aber leere Liste")
+    if not entries:
+        # Die Suche deckt ganz Berlin ab (~2000 Treffer): eine leere Antwort ist Sperre oder Defekt.
+        log.warning(f"[{NAME}] [{name}] leere Trefferliste ({total} Treffer gemeldet) – Sperre oder Formatwechsel?")
         page_ok = False
-    elif entries and readable == 0:
+    elif readable == 0:
         log.warning(f"[{NAME}] [{name}] {len(entries)} Einträge, aber keiner lesbar – Formatwechsel?")
+        page_ok = False
+    elif with_plz == 0:
+        log.warning(f"[{NAME}] [{name}] kein Eintrag mit PLZ in der Adresse – Formatwechsel?")
         page_ok = False
 
     listings = filters.apply_keyword_filter(candidates, {
@@ -164,7 +170,7 @@ def fetch(search: dict) -> FetchResult:
         if status != 200:
             log.warning(f"[{NAME}] [{name}] HTTP {status}")
             return FetchResult.failed(f"HTTP {status}", http_status=status)
-        listings, raw_count, page_ok = parse(resp.text, search)
+        listings, raw_count, page_ok = parse(resp.content.decode("utf-8", errors="replace"), search)
         log.info(f"[{NAME}] [{name}] {len(listings)}/{raw_count} Inserate nach Filtern")
         return FetchResult(listings, raw_count, 200, page_ok)
     except Exception as e:

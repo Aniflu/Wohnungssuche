@@ -82,8 +82,27 @@ def test_total_without_items_is_not_ok():
     assert immoscout24.parse('{"totalResults": 5, "resultListItems": []}', ALL)[2] is False
 
 
-def test_empty_result_is_ok():
-    assert immoscout24.parse('{"totalResults": 0, "resultListItems": []}', ALL) == ([], 0, True)
+@pytest.mark.parametrize("text", ['{"totalResults": 0, "resultListItems": []}', '{"resultListItems": []}'])
+def test_empty_result_is_not_ok(text, caplog):
+    with caplog.at_level(logging.WARNING):
+        assert immoscout24.parse(text, ALL) == ([], 0, False)
+    assert "WARNING" in [r.levelname for r in caplog.records][0]
+
+
+def test_no_postcode_in_any_entry_is_not_ok(caplog):
+    text = ('{"totalResults": 2, "resultListItems": [{"type": "EXPOSE_RESULT", "item": {"id": "1"}}, '
+            '{"type": "EXPOSE_RESULT", "item": {"id": "2", "address": {"line": "Berlin"}}}]}')
+    with caplog.at_level(logging.WARNING):
+        listings, raw, ok = immoscout24.parse(text, ALL)
+    assert raw == 2 and ok is False
+    assert "PLZ" in caplog.text
+
+
+def test_fetch_decodes_body_as_utf8(monkeypatch):
+    mojibake = DATA.encode("utf-8").decode("latin-1")
+    capture_post(monkeypatch, immoscout24, text=mojibake, content=DATA.encode("utf-8"))
+    r = immoscout24.fetch({"name": "I", "plz": [], "exclude_keywords": []})
+    assert r.outcome == "ok" and any("ü" in l["title"] + l["location"] for l in r.listings)
 
 
 def test_all_unreadable_is_not_ok(caplog):

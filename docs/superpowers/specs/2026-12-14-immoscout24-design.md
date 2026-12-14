@@ -97,7 +97,8 @@ Lizenz mit Commons Clause – nur Technik übernehmen, keinen Code).
   - `raw_count` = Zahl der lesbaren `EXPOSE_RESULT`-Einträge.
   - Einträge vorhanden, aber keiner lesbar → `page_ok = False` + WARNING;
     einzelne unlesbare → WARNING mit Anzahl.
-  - `totalResults > 0`, aber `resultListItems` leer → `page_ok = False`.
+  - `resultListItems` leer (auch bei `totalResults` 0) → `page_ok = False` + WARNING;
+    lesbare Einträge, aber keiner mit PLZ in `address.line` → `page_ok = False` + WARNING.
   - Danach Gebietsfilter `filters.area_match` (PLZ aus `address.line`, erste
     fünfstellige Zahl; Zimmer aus dem „Zi.“-Wert) und Stichwortfilter.
 - Inserat: `title`, `price` = „1.303 € warm“ (Wert aus dem „€“-Attribut +
@@ -122,7 +123,7 @@ Lizenz mit Commons Clause – nur Technik übernehmen, keinen Code).
   `exclude_title_keywords` (Standard leer).
 - `config.py`: `CONFIG_FILENAMES["immoscout24"] = "immoscout24_config.json"`,
   Standard-Suche „ImmoScout24 – Prenzlauer Berg und Umgebung“,
-  `check_interval_seconds: 600`, Mindestwert 300 (über den vorhandenen
+  `check_interval_seconds: 600`, Mindestwert 430 (430 × 0,7 Jitter ≥ 300 s) (über den vorhandenen
   Mechanismus `MIN_INTERVAL_BY_SOURCE`), `housekeeping_hour` wie
   Kleinanzeigen (Standard 2). `SOURCE_LABELS["immoscout24"] = "ImmoScout24"`.
 - `sources/__init__.py`: registrieren.
@@ -153,14 +154,14 @@ Lizenz mit Commons Clause – nur Technik übernehmen, keinen Code).
   vom PLZ-Filter verworfen, ist aber lesbar.
 - Ausfälle: HTML/Text statt JSON → nicht ok; `resultListItems` fehlt → nicht
   ok; `totalResults` 5 mit leerer Liste → nicht ok; alle Einträge unlesbar →
-  nicht ok; `totalResults` 0 und leere Liste → ok, leer.
+  nicht ok; `totalResults` 0 und leere Liste → nicht ok (die Suche deckt ganz Berlin ab, rund 2000 Treffer; leer heißt Sperre oder Defekt, wie bei Kleinanzeigen); Einträge ohne jede PLZ → nicht ok.
 - `fetch`: genau ein POST, URL-Parameter (Zimmer aus der Suche,
   `sorting=-firstactivation`, `pagesize=100`), App-Kennung, Rumpf, kein
   `Accept-Encoding`; HTTP 429/500 → Fehler mit Status; Netzwerkfehler wirft
   nicht.
 - `check_alive`: 200 → alive, 404 → gone, 429/500/kein JSON/Netzwerkfehler →
   unknown; richtige URL und Kennung.
-- Einbindung: Standard-Konfiguration gültig (Intervall 600, Mindestwert 300
+- Einbindung: Standard-Konfiguration gültig (Intervall 600, Mindestwert 430 (430 × 0,7 Jitter ≥ 300 s)
   wird durchgesetzt), Quelle erscheint in `/api/health` und auf der
   Konfigurationsseite.
 

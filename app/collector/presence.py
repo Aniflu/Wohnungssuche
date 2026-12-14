@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 CONTROL_COUNT = 3
 CONTROL_MAX_ACTIVE_MINUTES = 180
 PAUSE_SECONDS = 3
+MAX_UNKNOWN_IN_A_ROW = 5  # so viele Prüfungen in Folge ohne Antwort: vermutlich Sperre, Lauf abbrechen
 
 
 def apply_complete_cycle(store, source: str, results: list, now: datetime) -> list[str]:
@@ -89,10 +90,16 @@ def run_housekeeping(store, source: str, check_alive, now: datetime,
             return _unreliable(store, source, checked, reason, now)
 
     control_ids = {c["id"] for c in controls}
+    unknown_in_a_row = 0
     for item in active:
         if item["id"] in control_ids:
             continue
-        if check(item) == "gone":
+        status = check(item)
+        unknown_in_a_row = unknown_in_a_row + 1 if status == "unknown" else 0
+        if unknown_in_a_row >= MAX_UNKNOWN_IN_A_ROW:
+            reason = f"{MAX_UNKNOWN_IN_A_ROW} Prüfungen in Folge ohne Antwort"
+            return _unreliable(store, source, checked, reason, now)
+        if status == "gone":
             gone.append(item["id"])
 
     if gone:

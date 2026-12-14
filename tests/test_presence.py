@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from collector.presence import (PAUSE_SECONDS, apply_complete_cycle,
+from collector.presence import (MAX_UNKNOWN_IN_A_ROW, PAUSE_SECONDS, apply_complete_cycle,
                                 run_housekeeping)
 from collector.sources.base import FetchResult
 from conftest import listing
@@ -277,3 +277,26 @@ def test_results_with_and_without_present_ids_are_united(store):
     r2 = ok("b")
     apply_complete_cycle(store, "howoge", [r1, r2], t(1))
     assert apply_complete_cycle(store, "howoge", [r1, r2], t(2)) == ["c"]
+
+
+def test_consecutive_unknowns_abort_the_run(store):
+    seed(store, old=10, fresh=2)
+    calls = []
+
+    def checker(item):
+        calls.append(item["id"])
+        return "alive" if len(calls) <= 2 else "unknown"
+
+    r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
+    assert MAX_UNKNOWN_IN_A_ROW == 5
+    assert not r.reliable and r.gone_ids == []
+    assert len(calls) == 2 + 5 and "5 Prüfungen in Folge ohne Antwort" in r.reason
+    assert store.problems("kleinanzeigen")[0]["kind"] == "housekeeping"
+    assert len(store.active_listings("kleinanzeigen")) == 12
+
+
+def test_unknown_streak_is_reset_by_an_answer(store):
+    seed(store, old=10, fresh=2)
+    seq = iter(["alive", "alive", "alive"] + ["unknown"] * 4 + ["alive"] + ["unknown"] * 4 + ["alive"] * 10)
+    r = run_housekeeping(store, "kleinanzeigen", lambda i: next(seq), NIGHT, Q, sleep_fn=no_sleep)
+    assert r.reliable

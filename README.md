@@ -200,7 +200,7 @@ Die IDs lauten `vonovia-<id>`, `deutschewohnen-<id>` und `adler-<id>`.
 
 ### ImmoScout24 konfigurieren
 
-Quelle über die App-Schnittstelle von immobilienscout24.de, Konfigurationsdatei `data/immoscout24_config.json`, eigener Abschnitt im Dashboard. Standard: 600 Sekunden Intervall (mindestens 300; kleinere Werte lehnt der Sammler ab und behält die letzte gültige Fassung), Gebiet „Prenzlauer Berg und Umgebung“ mit mindestens 3 Zimmern. Die Quelle ist inoffiziell; wird die App-Kennung abgelehnt, kommt HTTP 200 ohne JSON, und im Log steht eine Warnung. Dann muss die Kennung aktualisiert werden (Referenz: das Projekt Fredy, `lib/services/immoscout/mobileApi.js`).
+Quelle über die App-Schnittstelle von immobilienscout24.de, Konfigurationsdatei `data/immoscout24_config.json`, eigener Abschnitt im Dashboard. Standard: 600 Sekunden Intervall (mindestens 430; kleinere Werte lehnt der Sammler ab und behält die letzte gültige Fassung), Gebiet „Prenzlauer Berg und Umgebung“ mit mindestens 3 Zimmern. Die Quelle ist inoffiziell; wird die App-Kennung abgelehnt, kommt HTTP 200 ohne JSON, und im Log steht eine Warnung. Dann muss die Kennung aktualisiert werden (Referenz: das Projekt Fredy, `lib/services/immoscout/mobileApi.js`).
 
 | Feld | Typ | Beschreibung |
 |---|---|---|
@@ -208,8 +208,8 @@ Quelle über die App-Schnittstelle von immobilienscout24.de, Konfigurationsdatei
 | `min_rooms` / `max_rooms` | number | Zimmeranzahl-Bereich; fehlt eine Grenze, gilt sie nicht. Ist die Zimmerzahl eines Inserats unbekannt, bleibt es drin |
 | `exclude_keywords` | string[] | Stichwörter, die im Titel oder der Beschreibung nicht vorkommen dürfen. Fehlt das Feld, gelten die Standardausschlüsse (möbliert, Zwischenmiete, WG-Zimmer, befristet u. a.) ohne „Nachmieter“ |
 | `exclude_title_keywords` | string[] | Stichwörter, die im Titel nicht vorkommen dürfen. Standard leer |
-| `check_interval_seconds` | int | Eigenes Poll-Intervall (Standard 600, Minimum 300) |
-| `housekeeping_hour` | int | Stunde der nächtlichen Prüfung (Standard 2) |
+
+Außerdem gelten auf oberster Ebene der Datei (nicht je Suche) `check_interval_seconds` (Standard 600, Minimum 430) und `housekeeping_hour` (Stunde der nächtlichen Prüfung, Standard 2).
 
 Die Quelle liefert nur die erste Trefferseite (die 100 neuesten Inserate). Ein Inserat, das dort fehlt, gilt deshalb nicht als verschwunden; verschwundene Inserate erkennt die nächtliche Einzelprüfung. Dabei gilt ein Inserat nur bei HTTP 404 als weg; andere Antworten (Sperre, Fehler) lassen es unverändert.
 

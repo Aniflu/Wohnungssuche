@@ -152,10 +152,10 @@ def test_immoscout24_default_config_has_no_keyword_override():
 
 
 def test_immoscout24_interval_floor():
-    cfg = {"searches": [], "check_interval_seconds": 299}
+    cfg = {"searches": [], "check_interval_seconds": 429}
     msg = validate_config(cfg, "immoscout24")
-    assert msg and "300" in msg
-    assert validate_config({**cfg, "check_interval_seconds": 300}, "immoscout24") is None
+    assert msg and "430" in msg
+    assert validate_config({**cfg, "check_interval_seconds": 430}, "immoscout24") is None
 
 
 def test_every_source_has_label_config_and_module():

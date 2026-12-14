@@ -28,9 +28,10 @@ def listing(id="kleinanzeigen-1", source="kleinanzeigen", **over):
 
 # ── Fake-HTTP-Antworten für Quellen-Tests (kein Netzwerk) ─────────────────────
 class FakeResponse:
-    def __init__(self, status=200, text="", url="https://example.org/", history=None, json_data=None):
+    def __init__(self, status=200, text="", url="https://example.org/", history=None, json_data=None, content=None):
         self.status_code = status
         self.text = text
+        self.content = content if content is not None else text.encode("utf-8")
         self.url = url
         self.history = history or []
         self._json = json_data

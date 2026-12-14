@@ -1,4 +1,4 @@
-"""Konfiguration der sieben Quellen: Validierung, letzte gültige Fassung, atomares Schreiben."""
+"""Konfiguration aller Quellen: Validierung, letzte gültige Fassung, atomares Schreiben."""
 import copy
 import json
 import logging
@@ -131,8 +131,9 @@ def _is_hour(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 23
 
 
+# immoscout24: 430 × 0,7 (Jitter des Runners) ≥ 300 s kürzester Abstand.
 # Quellen mit Mindesttakt: Vonovia und Deutsche Wohnen (Zugangsschlüssel-Abruf), ImmoScout24 (inoffizielle Schnittstelle)
-MIN_INTERVAL_BY_SOURCE = {"vonovia": 900, "deutschewohnen": 900, "immoscout24": 300}
+MIN_INTERVAL_BY_SOURCE = {"vonovia": 900, "deutschewohnen": 900, "immoscout24": 430}
 
 
 def validate_config(cfg: object, source: str | None = None) -> str | None:
