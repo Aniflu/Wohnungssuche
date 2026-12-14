@@ -29,8 +29,8 @@ def make(tmp_path, name="hb", shutdowns=None):
     wd = Watchdog(tmp_path / name, monotonic_fn=lambda: t[0],
                   now_fn=lambda: NOW, exit_fn=exits.append,
                   timer_factory=FakeTimer,
-                  shutdown_fn=(shutdowns.append if shutdowns is not None
-                               else (lambda: None)))
+                  shutdown_fn=(lambda: shutdowns.append(1)) if shutdowns is not None
+                  else (lambda: None))
     return wd, t, exits
 
 
