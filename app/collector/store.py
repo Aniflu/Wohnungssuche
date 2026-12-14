@@ -133,15 +133,23 @@ class Store:
                         {**values, "now": stamp, "id": item["id"],
                          "match_key": match_key(item["id"], values["url"])})
                 else:
+                    key = match_key(item["id"], values["url"])
+                    # Neue Zeile erbt hidden/seen der Gruppe, sonst käme die
+                    # Wohnung zurück, sobald die versteckte Zeile gelöscht wird
+                    hidden_at, seen_at = c.execute(
+                        "SELECT MAX(hidden_at), MAX(seen_at) FROM listings "
+                        "WHERE match_key = ?", (key,)).fetchone()
                     c.execute(
                         "INSERT INTO listings (id, source, title, price, "
                         "location, description, url, image, search_name, "
-                        "match_key, first_seen_at, last_seen_at) VALUES (:id, "
-                        ":source, :title, :price, :location, :description, "
-                        ":url, :image, :search_name, :match_key, :now, :now)",
+                        "match_key, first_seen_at, last_seen_at, hidden_at, "
+                        "seen_at) VALUES (:id, :source, :title, :price, "
+                        ":location, :description, :url, :image, :search_name, "
+                        ":match_key, :now, :now, :hidden_at, :seen_at)",
                         {**values, "id": item["id"],
                          "source": item["source"], "now": stamp,
-                         "match_key": match_key(item["id"], values["url"])})
+                         "match_key": key, "hidden_at": hidden_at,
+                         "seen_at": seen_at})
                     new_count += 1
         return new_count
 

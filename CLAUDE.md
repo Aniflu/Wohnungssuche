@@ -76,6 +76,8 @@ The same flat can arrive from a direct source (gewobag, howoge) and from inberli
 
 Rules (in `Store`): `visible_listings()` shows one entry per `match_key`; the group is visible if at least one row is `active` and no row is hidden; the shown row is preferably one whose source is not `inberlinwohnen`; `found_at` is the oldest `first_seen_at` of the group; `is_new` only if no row of the group has `seen_at`. `Store.hide()` hides the whole group. Any later evaluation over listings (push notifications, statistics, ...) must go through `match_key`, otherwise one flat is reported twice.
 
+A newly inserted row inherits the latest non-null `hidden_at` and `seen_at` of the rows already in its `match_key` group (insert path of `upsert_listings` only; existing rows are never touched). Otherwise the 30-day prune of a hidden row would make the flat reappear when another source delivers it later.
+
 ### Presence: when is a listing "gone"
 
 Nothing is marked gone in a run that is not `ok`; when in doubt, keep data. Gone is reversible (re-finding makes it active again), which is why there is no percentage safety net any more.

@@ -56,3 +56,75 @@ def test_unrelated_listings_are_not_grouped(store):
 
 def test_hide_unknown_id_returns_false(store):
     assert store.hide("gibt-es-nicht", t(0)) is False
+
+# --- Neue Zeilen erben hidden/seen aus ihrer Gruppe ---
+
+def _row(store, listing_id):
+    with store._tx() as c:
+        return dict(c.execute("SELECT * FROM listings WHERE id = ?",
+                              (listing_id,)).fetchone())
+
+def test_new_row_inherits_hidden_from_its_group(store):
+    store.upsert_listings([direct()], t(0))
+    store.hide("howoge-1", t(1))
+    store.upsert_listings([portal()], t(2))
+    assert _row(store, "inberlinwohnen-5")["hidden_at"] == _row(store, "howoge-1")["hidden_at"]
+    assert _row(store, "inberlinwohnen-5")["hidden_at"] == t(1).isoformat()
+    assert store.visible_listings() == []
+
+def test_hidden_flat_stays_hidden_after_the_hidden_row_is_pruned(store):
+    store.upsert_listings([direct()], t(0))
+    store.hide("howoge-1", t(1))
+    store.upsert_listings([portal()], t(2))
+    store.mark_gone(["howoge-1"], t(3))
+    store.prune(t(3) + timedelta(days=31))
+    assert _row_exists(store, "howoge-1") is False
+    assert store.visible_listings() == []
+
+def _row_exists(store, listing_id):
+    with store._tx() as c:
+        return c.execute("SELECT 1 FROM listings WHERE id = ?",
+                         (listing_id,)).fetchone() is not None
+
+def test_new_row_inherits_seen(store):
+    store.upsert_listings([direct()], t(0)); store.mark_all_seen(t(1))
+    store.upsert_listings([portal()], t(2))
+    assert _row(store, "inberlinwohnen-5")["seen_at"] == _row(store, "howoge-1")["seen_at"]
+    assert _row(store, "inberlinwohnen-5")["seen_at"] is not None
+    store.mark_gone(["howoge-1"], t(3))
+    store.prune(t(3) + timedelta(days=31))
+    (item,) = store.visible_listings()
+    assert item["id"] == "inberlinwohnen-5" and item["is_new"] is False
+
+def test_inherits_latest_value_of_several_rows_and_leaves_them_untouched(store):
+    other = listing(id="howoge-2", source="howoge", url=DIRECT)
+    third = listing(id="inberlinwohnen-9", source="inberlinwohnen", url=PORTAL)
+    store.upsert_listings([direct(), other], t(0))
+    with store._tx() as c:
+        c.execute("UPDATE listings SET hidden_at=?, seen_at=? WHERE id='howoge-1'",
+                  (t(5).isoformat(), t(6).isoformat()))
+        c.execute("UPDATE listings SET hidden_at=?, seen_at=NULL WHERE id='howoge-2'",
+                  (t(8).isoformat(),))
+    store.upsert_listings([third], t(10))
+    row = _row(store, "inberlinwohnen-9")
+    assert row["hidden_at"] == t(8).isoformat()
+    assert row["seen_at"] == t(6).isoformat()
+    one, two = _row(store, "howoge-1"), _row(store, "howoge-2")
+    assert (one["hidden_at"], one["seen_at"]) == (t(5).isoformat(), t(6).isoformat())
+    assert (two["hidden_at"], two["seen_at"]) == (t(8).isoformat(), None)
+
+def test_row_without_group_or_with_clean_group_inherits_nothing(store):
+    store.upsert_listings([listing(id="1")], t(0))
+    store.upsert_listings([direct()], t(1)); store.upsert_listings([portal()], t(2))
+    for i in ("1", "howoge-1", "inberlinwohnen-5"):
+        row = _row(store, i)
+        assert row["hidden_at"] is None and row["seen_at"] is None
+
+def test_existing_row_update_does_not_inherit(store):
+    store.upsert_listings([direct()], t(0)); store.upsert_listings([portal()], t(1))
+    with store._tx() as c:
+        c.execute("UPDATE listings SET hidden_at=?, seen_at=? WHERE id='howoge-1'",
+                  (t(2).isoformat(), t(2).isoformat()))
+    store.upsert_listings([portal()], t(3))
+    row = _row(store, "inberlinwohnen-5")
+    assert row["hidden_at"] is None and row["seen_at"] is None
