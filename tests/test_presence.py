@@ -1,0 +1,205 @@
+from datetime import datetime, timedelta
+
+from collector.presence import (CONTROL_COUNT, PAUSE_SECONDS,
+                                apply_complete_cycle, run_housekeeping)
+from collector.sources.base import FetchResult
+from conftest import listing
+
+Q = (22, 6)
+NIGHT = datetime(2026, 12, 15, 2, 0)
+T0 = datetime(2026, 12, 14, 12, 0)
+
+
+def ok(*ids):
+    return FetchResult([listing(id=i, source="howoge") for i in ids],
+                       len(ids), 200, True)
+
+
+ERR = FetchResult.failed("boom")
+SUSPECT = FetchResult([], 0, 200, False)
+
+
+def t(minutes):
+    return T0 + timedelta(minutes=minutes)
+
+
+def store_howoge(store, *ids):
+    store.upsert_listings([listing(id=i, source="howoge") for i in ids], T0)
+
+
+def test_complete_needs_two_full_cycles(store):
+    store_howoge(store, "howoge-a", "howoge-b")
+    assert apply_complete_cycle(store, "howoge", [ok("howoge-a")], t(1)) == []
+    assert apply_complete_cycle(store, "howoge", [ok("howoge-a")], t(2)) == ["howoge-b"]
+
+
+def test_error_or_suspect_cycle_marks_nothing(store):
+    store_howoge(store, "howoge-a", "howoge-b")
+    for i in range(4):
+        assert apply_complete_cycle(store, "howoge", [ok("howoge-a"), ERR], t(i)) == []
+        assert apply_complete_cycle(store, "howoge", [SUSPECT], t(i)) == []
+    assert len(store.active_listings("howoge")) == 2
+
+
+def test_broken_cycle_does_not_reset_or_advance_counter(store):
+    store_howoge(store, "howoge-a", "howoge-b")
+    assert apply_complete_cycle(store, "howoge", [ok("howoge-a")], t(1)) == []
+    assert apply_complete_cycle(store, "howoge", [ok("howoge-a"), ERR], t(2)) == []
+    assert apply_complete_cycle(store, "howoge", [ok("howoge-a")], t(3)) == ["howoge-b"]
+
+
+def test_overlapping_searches_do_not_flap(store):
+    store_howoge(store, "howoge-a")
+    for i in range(4):
+        # a erscheint nur im Ergebnis der zweiten Suche
+        assert apply_complete_cycle(store, "howoge", [ok(), ok("howoge-a")], t(i)) == []
+    assert len(store.active_listings("howoge")) == 1
+
+
+def test_source_without_searches_expires_its_listings(store):
+    store_howoge(store, "howoge-a")
+    assert apply_complete_cycle(store, "howoge", [], t(1)) == []
+    assert apply_complete_cycle(store, "howoge", [], t(2)) == ["howoge-a"]
+
+
+# --- Housekeeping ---
+
+def seed(store, old=10, fresh=2):
+    old_items = [listing(id=f"kleinanzeigen-old{i}") for i in range(old)]
+    fresh_items = [listing(id=f"kleinanzeigen-new{i}") for i in range(fresh)]
+    store.upsert_listings(old_items, NIGHT - timedelta(days=2))
+    store.upsert_listings(fresh_items, NIGHT - timedelta(minutes=20))
+
+
+def no_sleep(s):
+    pass
+
+
+def test_housekeeping_trusts_results_when_controls_are_alive(store):
+    seed(store)
+
+    def checker(item):
+        if item["id"].startswith("kleinanzeigen-old") and int(item["id"][-1]) < 8:
+            return "gone"
+        return "alive"
+
+    r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
+    assert r.reliable and len(r.gone_ids) == 8  # 80 % weg ist ok, keine 30-%-Bremse
+    assert r.checked == 12
+    assert store.problems("kleinanzeigen") == []
+    assert len(store.active_listings("kleinanzeigen")) == 4
+
+
+def test_housekeeping_marks_nothing_when_a_control_looks_gone(store):
+    seed(store)
+    calls = []
+
+    def checker(item):
+        calls.append(item["id"])
+        return "gone"
+
+    r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
+    assert not r.reliable and r.gone_ids == [] and r.checked == 1
+    assert len(calls) == 1
+    assert calls[0] in r.reason and "gone" in r.reason
+    assert store.problems("kleinanzeigen")[0]["kind"] == "housekeeping"
+    assert len(store.active_listings("kleinanzeigen")) == 12
+
+
+def test_housekeeping_without_control_is_unreliable(store):
+    store.upsert_listings([listing(id="kleinanzeigen-x")], NIGHT - timedelta(days=1))
+    calls = []
+    r = run_housekeeping(store, "kleinanzeigen", lambda i: calls.append(i) or "gone",
+                         NIGHT, Q, sleep_fn=no_sleep)
+    assert not r.reliable and r.reason == "keine Kontrollanzeige"
+    assert r.checked == 0 and r.gone_ids == [] and calls == []
+    assert store.problems("kleinanzeigen")[0]["detail"] == "keine Kontrollanzeige"
+    assert len(store.active_listings("kleinanzeigen")) == 1
+
+
+def test_evening_listing_counts_as_control_at_2am(store):
+    store.upsert_listings([listing(id="kleinanzeigen-x")], datetime(2026, 12, 14, 21, 50))
+    r = run_housekeeping(store, "kleinanzeigen", lambda i: "alive", NIGHT, Q,
+                         sleep_fn=no_sleep)
+    assert r.reliable and r.checked == 1
+
+
+def test_reliable_run_closes_an_open_housekeeping_problem(store):
+    seed(store, old=1, fresh=1)
+    store.open_problem("kleinanzeigen", "housekeeping", "", "alt", NIGHT)
+    r = run_housekeeping(store, "kleinanzeigen", lambda i: "alive", NIGHT, Q,
+                         sleep_fn=no_sleep)
+    assert r.reliable
+    assert store.problems("kleinanzeigen") == []
+
+
+def test_unknown_and_raising_checker_keep_the_listing(store):
+    seed(store, old=2, fresh=1)
+
+    def checker(item):
+        if item["id"] == "kleinanzeigen-old0":
+            return "unknown"
+        if item["id"] == "kleinanzeigen-old1":
+            raise RuntimeError("netz weg")
+        return "alive"
+
+    r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
+    assert r.reliable and r.gone_ids == [] and r.checked == 3
+    assert len(store.active_listings("kleinanzeigen")) == 3
+
+
+def test_raising_control_makes_run_unreliable(store):
+    seed(store, old=1, fresh=1)
+
+    def checker(item):
+        raise RuntimeError("netz weg")
+
+    r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
+    assert not r.reliable and r.gone_ids == [] and r.checked == 1
+    assert len(store.active_listings("kleinanzeigen")) == 2
+
+
+def test_hidden_listings_are_checked_too(store):
+    seed(store, old=1, fresh=1)
+    store.hide("kleinanzeigen-old0", NIGHT)
+    seen = []
+
+    def checker(item):
+        seen.append(item["id"])
+        return "gone" if item["id"] == "kleinanzeigen-old0" else "alive"
+
+    r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
+    assert "kleinanzeigen-old0" in seen
+    assert r.gone_ids == ["kleinanzeigen-old0"]
+
+
+def test_controls_are_limited_and_not_checked_twice(store):
+    seed(store, old=2, fresh=5)
+    seen = []
+
+    def checker(item):
+        seen.append(item["id"])
+        return "alive"
+
+    r = run_housekeeping(store, "kleinanzeigen", checker, NIGHT, Q, sleep_fn=no_sleep)
+    assert r.checked == 7 and len(seen) == 7 and len(set(seen)) == 7
+    assert CONTROL_COUNT == 3
+
+
+def test_pause_between_checks(store):
+    seed(store, old=3, fresh=2)
+    sleeps = []
+    r = run_housekeeping(store, "kleinanzeigen", lambda i: "alive", NIGHT, Q,
+                         sleep_fn=sleeps.append)
+    assert r.checked == 5
+    assert sleeps == [PAUSE_SECONDS] * 4 and PAUSE_SECONDS == 3
+
+
+def test_pause_between_controls_in_unreliable_run(store):
+    seed(store, old=0, fresh=3)
+    sleeps = []
+    states = iter(["alive", "unknown"])
+    r = run_housekeeping(store, "kleinanzeigen", lambda i: next(states), NIGHT, Q,
+                         sleep_fn=sleeps.append)
+    assert not r.reliable and r.checked == 2 and sleeps == [3]
+    assert "unknown" in r.reason

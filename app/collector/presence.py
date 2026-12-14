@@ -1,0 +1,96 @@
+"""Anwesenheit: wann gilt ein gespeichertes Inserat als verschwunden?
+
+Grundsatz: im Zweifel Daten behalten. Weder ein unvollständiger Zyklus noch
+ein Housekeeping ohne verlässliche Kontrollanzeigen markiert etwas als weg.
+"""
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from .clock import active_minutes_between
+
+log = logging.getLogger(__name__)
+
+CONTROL_COUNT = 3
+CONTROL_MAX_ACTIVE_MINUTES = 180
+PAUSE_SECONDS = 3
+
+
+def apply_complete_cycle(store, source: str, results: list, now: datetime) -> list[str]:
+    """Zählt einen Zyklus als "Inserat fehlt" nur, wenn jede Suche ok war."""
+    if any(r.outcome != "ok" for r in results):
+        return []
+    present = {item["id"] for r in results for item in r.listings}
+    gone = store.mark_missing(source, present, now)
+    for listing_id in gone:
+        log.info("Inserat verschwunden (Suchergebnisse): %s", listing_id)
+    return gone
+
+
+@dataclass
+class HousekeepingResult:
+    reliable: bool
+    checked: int
+    gone_ids: list[str] = field(default_factory=list)
+    reason: str | None = None
+
+
+def _status(check_alive, item: dict) -> str:
+    try:
+        return check_alive(item)
+    except Exception as exc:  # Prüfung darf nie zum Löschen führen
+        log.warning("Prüfung von %s fehlgeschlagen: %s", item["id"], exc)
+        return "unknown"
+
+
+def _unreliable(store, source, checked, reason, now) -> HousekeepingResult:
+    log.warning("Housekeeping %s unzuverlässig, nichts wird entfernt: %s",
+                source, reason)
+    store.open_problem(source, "housekeeping", "", reason, now)
+    return HousekeepingResult(False, checked, [], reason)
+
+
+def run_housekeeping(store, source: str, check_alive, now: datetime,
+                     quiet: tuple[int, int],
+                     sleep_fn=time.sleep) -> HousekeepingResult:
+    active = store.active_listings(source)  # neueste last_seen_at zuerst
+    controls = [
+        item for item in active
+        if active_minutes_between(datetime.fromisoformat(item["last_seen_at"]),
+                                  now, quiet) <= CONTROL_MAX_ACTIVE_MINUTES
+    ]
+    controls.sort(key=lambda item: item["last_seen_at"], reverse=True)
+    controls = controls[:CONTROL_COUNT]
+    if not controls:
+        return _unreliable(store, source, 0, "keine Kontrollanzeige", now)
+
+    checked = 0
+    gone: list[str] = []
+
+    def check(item: dict) -> str:
+        nonlocal checked
+        if checked:
+            sleep_fn(PAUSE_SECONDS)
+        checked += 1
+        return _status(check_alive, item)
+
+    for control in controls:
+        status = check(control)
+        if status != "alive":
+            reason = f"Kontrollanzeige {control['id']} ist {status}"
+            return _unreliable(store, source, checked, reason, now)
+
+    control_ids = {c["id"] for c in controls}
+    for item in active:
+        if item["id"] in control_ids:
+            continue
+        if check(item) == "gone":
+            gone.append(item["id"])
+
+    if gone:
+        store.mark_gone(gone, now)
+        for listing_id in gone:
+            log.info("Inserat verschwunden (Einzelprüfung): %s", listing_id)
+    store.close_problem(source, "housekeeping", "")
+    return HousekeepingResult(True, checked, gone, None)
