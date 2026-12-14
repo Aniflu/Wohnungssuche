@@ -64,8 +64,12 @@ class Store:
     def upsert_listings(self, listings: list[dict], now: datetime) -> int:
         stamp = now.isoformat()
         new_count = 0
+        done: set[str] = set()
         with self._tx() as c:
             for item in listings:
+                if item["id"] in done:  # Duplikat im selben Aufruf: erster gewinnt
+                    continue
+                done.add(item["id"])
                 values = {f: item.get(f) or "" for f in TEXT_FIELDS}
                 exists = c.execute("SELECT 1 FROM listings WHERE id = ?",
                                    (item["id"],)).fetchone()
@@ -73,7 +77,8 @@ class Store:
                     c.execute(
                         "UPDATE listings SET title=:title, price=:price, "
                         "location=:location, description=:description, "
-                        "url=:url, image=:image, last_seen_at=:now, "
+                        "url=:url, image=:image, search_name=:search_name, "
+                        "last_seen_at=:now, "
                         "status='active', gone_at=NULL, missed_runs=0 "
                         "WHERE id=:id",
                         {**values, "now": stamp, "id": item["id"]})

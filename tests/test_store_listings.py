@@ -69,3 +69,11 @@ def test_second_connection_can_write_while_first_is_open(tmp_path):  # Review Fo
     a, b = Store(tmp_path / "t.db"), Store(tmp_path / "t.db")
     a.upsert_listings([listing()], T0)
     assert b.hide("kleinanzeigen-1", T1) is True and a.visible_listings() == []
+
+
+def test_refound_listing_takes_the_search_that_found_it(store):
+    store.upsert_listings([listing(search_name="A")], T0)
+    store.upsert_listings([listing(search_name="B")], T1)
+    assert store.visible_listings()[0]["search_name"] == "B"
+    store.upsert_listings([listing(search_name="A"), listing(search_name="B")], T2)
+    assert store.visible_listings()[0]["search_name"] == "A"
