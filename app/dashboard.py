@@ -9,7 +9,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, g, jsonify, render_template, request
 
 from collector import health
 from collector.config import (CONFIG_FILENAMES, DATA_DIR, ConfigCache, settings,
@@ -22,9 +22,22 @@ LOG_LINES = 200
 def create_app(data_dir: Path) -> Flask:
     data_dir = Path(data_dir)
     app = Flask(__name__, template_folder="templates")
-    store = Store(data_dir / "wohnungsmonitor.db")
+    db_path = data_dir / "wohnungsmonitor.db"
     configs = ConfigCache(data_dir)
     log_file = data_dir / "crawler.log"
+
+    def get_store() -> Store:
+        """Ein Store je Anfrage: sqlite-Verbindungen dürfen nicht zwischen den
+        Threads des Flask-Servers geteilt werden."""
+        if "store" not in g:
+            g.store = Store(db_path)
+        return g.store
+
+    @app.teardown_appcontext
+    def close_store(_exc):
+        store = g.pop("store", None)
+        if store is not None:
+            store.close()
 
     def config_path(source: str) -> Path:
         return data_dir / CONFIG_FILENAMES.get(source, CONFIG_FILENAMES["kleinanzeigen"])
@@ -35,7 +48,7 @@ def create_app(data_dir: Path) -> Flask:
 
     @app.route("/api/listings")
     def api_listings():
-        listings    = store.visible_listings()
+        listings    = get_store().visible_listings()
         search_name = request.args.get("search")
         only_new    = request.args.get("new") == "1"
         query       = request.args.get("q", "").lower()
@@ -51,7 +64,7 @@ def create_app(data_dir: Path) -> Flask:
 
     @app.route("/api/stats")
     def api_stats():
-        listings = store.visible_listings()
+        listings = get_store().visible_listings()
         return jsonify({
             "total":      len(listings),
             "new":        sum(1 for l in listings if l["is_new"]),
@@ -61,12 +74,12 @@ def create_app(data_dir: Path) -> Flask:
 
     @app.route("/api/mark_seen", methods=["POST"])
     def mark_seen():
-        store.mark_all_seen(datetime.now())
+        get_store().mark_all_seen(datetime.now())
         return jsonify({"ok": True})
 
     @app.route("/api/delete/<listing_id>", methods=["DELETE"])
     def delete_listing(listing_id):
-        store.hide(listing_id, datetime.now())
+        get_store().hide(listing_id, datetime.now())
         return jsonify({"ok": True})
 
     @app.route("/api/config", methods=["GET", "POST"])
@@ -101,7 +114,7 @@ def create_app(data_dir: Path) -> Flask:
         for source in CONFIG_FILENAMES:
             cfg, _ = configs.load(source)
             searches[source] = [s["name"] for s in settings(cfg)["searches"]]
-        return jsonify(health.report(store, searches))
+        return jsonify(health.report(get_store(), searches))
 
     return app
 

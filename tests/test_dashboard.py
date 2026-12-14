@@ -160,3 +160,50 @@ def test_health_lists_all_three_sources(tmp_path, client):
     for source in data:
         assert data[source]["healthy"] is True
         assert data[source]["searches"]
+
+
+def test_routes_work_under_a_real_threaded_server(tmp_path):
+    import threading
+    import urllib.request
+    from werkzeug.serving import make_server
+
+    seed(tmp_path, [(listing("kleinanzeigen-1"), T0), (listing("gewobag-2", source="gewobag"), T0)])
+    server = make_server("127.0.0.1", 0, create_app(tmp_path), threaded=True)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    def call(path, method="GET"):
+        req = urllib.request.Request(base + path, method=method)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            assert r.status == 200
+            return json.loads(r.read())
+
+    try:
+        assert call("/api/stats")["total"] == 2
+        assert len(call("/api/listings")) == 2
+        assert set(call("/api/health")) == {"kleinanzeigen", "gewobag", "howoge"}
+        assert call("/api/mark_seen", "POST") == {"ok": True}
+        assert call("/api/stats")["new"] == 0
+        assert call("/api/delete/kleinanzeigen-1", "DELETE") == {"ok": True}
+        assert [d["id"] for d in call("/api/listings")] == ["gewobag-2"]
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def test_store_is_closed_after_each_request(tmp_path, monkeypatch):
+    closed = []
+    original = Store.close
+
+    def counting_close(self):
+        closed.append(self)
+        original(self)
+
+    monkeypatch.setattr(Store, "close", counting_close)
+    c = create_app(tmp_path).test_client()
+    c.get("/api/stats")
+    c.get("/api/listings")
+    c.get("/api/log")  # braucht keinen Store
+    assert len(closed) == 2 and closed[0] is not closed[1]
